@@ -1,0 +1,203 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: #0a0a1a;
+  color: #e0e0ff;
+  font-family: Arial, Helvetica, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Поворот */
+#rotateHint {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: #0a0a1a;
+  z-index: 999;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 20px;
+}
+#rotateHint .rotate-icon { font-size: 60px; margin-bottom: 16px; }
+#rotateHint p { font-size: 18px; color: #8a8aff; }
+@media (orientation: portrait) {
+  #rotateHint { display: flex; }
+  #app { display: none; }
+}
+
+/* Основной каркас */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding: 4px;
+  gap: 4px;
+  background: radial-gradient(ellipse at center, #1a1a3a 0%, #0a0a1a 100%);
+}
+
+/* Верхняя зона — grid: 3 колонки */
+#topZone {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+  flex-shrink: 0;
+  position: relative;
+  height: 40px;
+}
+
+/* Параметры слева */
+#paramsZone {
+  display: flex;
+  gap: 4px;
+  position: relative;
+}
+
+.param-btn, .mini-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(30, 30, 60, 0.85);
+  border: 1px solid rgba(100, 100, 180, 0.3);
+  color: #d0d0ff;
+  font-size: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, transform 0.1s;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+}
+.param-btn:hover, .mini-btn:hover {
+  background: rgba(60, 60, 120, 0.9);
+}
+.param-btn:active, .mini-btn:active {
+  transform: scale(0.94);
+}
+
+/* Стройки — по центру */
+#buildZone {
+  position: relative;
+}
+
+/* События — правый верх (как в задании: «левый угол», но слева уже параметры — поставим вправо) */
+#eventZone {
+  position: relative;
+}
+
+/* Выпадающие панели */
+.dropdown {
+  position: absolute;
+  top: 38px;
+  background: rgba(20, 20, 45, 0.97);
+  border: 1px solid rgba(100, 100, 180, 0.4);
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-width: 180px;
+  max-width: 260px;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+  z-index: 50;
+  animation: fadeIn 0.15s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.dropdown.hidden { display: none; }
+
+/* Выпадающая панель параметров — слева под кнопками */
+#paramDropdown {
+  left: 0;
+}
+
+.dropdown-title {
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #9a9aff;
+  margin-bottom: 5px;
+  border-bottom: 1px solid rgba(100,100,180,0.25);
+  padding-bottom: 4px;
+}
+
+.dropdown-body {
+  font-size: 12px;
+  color: #c0c0e0;
+  line-height: 1.5;
+}
+
+/* Карта */
+#board {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: radial-gradient(ellipse at center, rgba(40,40,90,0.6) 0%, rgba(10,10,30,0.9) 100%);
+  border-radius: 16px;
+  border: 1px solid rgba(80,80,160,0.2);
+  overflow: hidden;
+  position: relative;
+  min-height: 0;
+}
+
+#placeholder {
+  font-size: 28px;
+  color: #5a5aaa;
+  letter-spacing: 4px;
+  text-shadow: 0 0 20px rgba(100,100,255,0.3);
+}
+
+/* Нижняя зона */
+#bottomZone {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+#bottomLeft {
+  display: flex;
+  gap: 4px;
+}
+
+.panel-btn {
+  background: rgba(40, 40, 80, 0.85);
+  color: #d0d0ff;
+  border: 1px solid rgba(100, 100, 180, 0.35);
+  padding: 8px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.2s, transform 0.1s;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+}
+.panel-btn:hover { background: rgba(60, 60, 120, 0.9); }
+.panel-btn:active { transform: scale(0.97); }
+
+.panel-btn.primary {
+  background: linear-gradient(135deg, #4a4aaa 0%, #6a3aaa 100%);
+  border-color: rgba(150, 130, 255, 0.5);
+  font-weight: bold;
+  padding: 8px 20px;
+  box-shadow: 0 2px 15px rgba(100, 80, 220, 0.4);
+}
+.panel-btn.primary:hover {
+  background: linear-gradient(135deg, #5a5aca 0%, #7a4aca 100%);
+}
+
+/* Лог */
+#log {
+  font-size: 10px;
+  color: #6a6a9a;
+  text-align: center;
+  flex-shrink: 0;
+  height: 13px;
+  overflow: hidden;
+}
