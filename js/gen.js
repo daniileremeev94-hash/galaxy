@@ -10,6 +10,30 @@
   const CFG = D.CONFIG;
   const SQRT3 = Math.sqrt(3);
 
+  // ---------- Имена ----------
+  const NAME_A = ['Аль', 'Бел', 'Вег', 'Гал', 'Дор', 'Зен', 'Кас', 'Лир', 'Нор', 'Ор',
+    'Пел', 'Рус', 'Сар', 'Тал', 'Фен', 'Хел', 'Цир', 'Шад', 'Эль', 'Юр'];
+  const NAME_B = ['дар', 'тар', 'нис', 'рон', 'лия', 'тор', 'нир', 'вей', 'лас', 'мир',
+    'гон', 'рит', 'сар', 'тис', 'нус', 'вар', 'лин', 'дор', 'рия', 'кет'];
+  const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
+    'XI', 'XII', 'XIII', 'XIV', 'XV'];
+
+  function makeName(rnd) {
+    let n = NAME_A[rnd.int(NAME_A.length)] + NAME_B[rnd.int(NAME_B.length)];
+    if (rnd.next() < 0.25) n += '-' + (1 + rnd.int(9));
+    return n;
+  }
+
+  const starNameCache = new Map();
+  function starName(seed, idx) {
+    const key = seed + ':' + idx;
+    if (starNameCache.has(key)) return starNameCache.get(key);
+    const r = rngFor(seed, 'starname', idx);
+    const n = makeName(r);
+    starNameCache.set(key, n);
+    return n;
+  }
+
   // ---------- ГПСЧ ----------
   function hashStr(s) {
     let h = 2166136261 >>> 0;
@@ -139,41 +163,61 @@
       }
     }
 
-    // --- 2. Свободные гексы: туманности, метеориты, звёзды ---
+    // --- 2. Туманности и метеориты: хаотичные группы по 1-4 гекса ---
     const free = [];
     for (let i = 0; i < nHex; i++) if (kind[i] !== D.KIND.BLACKHOLE) free.push(i);
     rnd.shuffle(free);
 
-    let p = 0;
-    const putClusters = (count, kindValue, minR, maxR) => {
-      let left = count;
+    const nebulaClusters = [];
+    const meteorClusters = [];
+
+    const growClusters = (total, kindValue, clusters, namePrefix, maxSize) => {
+      let left = total;
+      let p = 0;
       let guard = 0;
-      while (left > 0 && guard++ < 5000) {
+      while (left > 0 && guard++ < 30000) {
+        while (p < free.length && kind[free[p]] !== 0) p++;
         if (p >= free.length) break;
-        const center = free[p++];
-        if (kind[center] !== 0) continue;
-        const col = center % cols, row = (center / cols) | 0;
-        const radius = rnd.range(minR, maxR);
-        const area = [center];
-        for (let d = 1; d <= radius; d++) {
-          for (const nb of neighbors(col, row, cols, rows)) {
-            const nc = nb % cols, nr = (nb / cols) | 0;
-            if (hexDistance(nc, nr, col, row) === d && kind[nb] === 0 && area.indexOf(nb) < 0) area.push(nb);
+        const start = free[p++];
+        if (kind[start] !== 0) continue;
+
+        const size = 1 + Math.floor(rnd.next() * maxSize);   // 1..maxSize
+        const cells = [start];
+        kind[start] = kindValue;
+        left--;
+
+        while (cells.length < size && left > 0) {
+          const cand = [];
+          for (const cell of cells) {
+            for (const nb of neighbors(cell % cols, (cell / cols) | 0, cols, rows)) {
+              if (kind[nb] === 0 && cand.indexOf(nb) < 0) cand.push(nb);
+            }
           }
-        }
-        rnd.shuffle(area);
-        for (const cell of area) {
-          if (left <= 0) break;
-          if (kind[cell] !== 0) continue;
-          kind[cell] = kindValue;
-          if (kindValue === D.KIND.NEBULA) nebulaDensity[cell] = 90 + rnd.int(120);
-          else meteorDensity[cell] = 100 + rnd.int(140);
+          if (!cand.length) break;
+          const pick = cand[Math.floor(rnd.next() * cand.length)];
+          kind[pick] = kindValue;
+          if (kindValue === D.KIND.NEBULA) nebulaDensity[pick] = 90 + rnd.int(120);
+          else meteorDensity[pick] = 100 + rnd.int(140);
+          cells.push(pick);
           left--;
         }
+
+        let sx = 0, sy = 0;
+        for (const cell of cells) {
+          const c = hexCenter(cell % cols, (cell / cols) | 0, 1);
+          sx += c.x; sy += c.y;
+        }
+        clusters.push({
+          cells,
+          x: sx / cells.length,
+          y: sy / cells.length,
+          name: namePrefix + ' ' + makeName(rnd)
+        });
       }
     };
-    putClusters(CFG.NEBULAE, D.KIND.NEBULA, 1, 3);
-    putClusters(CFG.METEORS, D.KIND.METEOR, 0, 2);
+
+    growClusters(CFG.NEBULAE, D.KIND.NEBULA, nebulaClusters, 'Туманность', 4);
+    growClusters(CFG.METEORS, D.KIND.METEOR, meteorClusters, 'Пояс', 4);
 
     // всё оставшееся — звёздные гексы
     let starHexes = 0;
@@ -301,12 +345,16 @@
       for (const key of chosen) deposits[key] = 0.25 + rndP.next() * 1.15;
 
       const nameIdx = starIdx + 1;
-      const suffix = isDwarf ? ' карлик' : ' ' + (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'][index] || index);
+      const sName = starName(seed, starIdx);
+      const name = isDwarf
+        ? sName + ' d' + (index - 14)
+        : sName + ' ' + (ROMAN[index] || (index + 1));
+      const suffix = '';
 
       const planet = {
         id, starIdx, index, isDwarf,
         typeCode, typeKey: ptype.key, typeName: ptype.name,
-        name: 'P-' + nameIdx + suffix,
+        name,
         mass, massLeft,
         distance, temperature: temp,
         tempMin: Math.round(temp - 12 - Math.abs(temp) * 0.04),
@@ -329,6 +377,7 @@
       for (let k = 0; k < d; k++) dwarfs.push(makePlanet(starIdx, 15 + k, true));
       const star = {
         index: starIdx,
+        name: starName(seed, starIdx),
         classIdx: starClass[starIdx],
         className: D.STAR_CLASSES[starClass[starIdx]].name,
         color: D.STAR_CLASSES[starClass[starIdx]].color,
@@ -363,6 +412,7 @@
       hexStars, starStart, starClass, planetsPerStar, dwarfsPerStar,
       starPlanetStart, planetType,
       totalStars, starHexes,
+      nebulaClusters, meteorClusters,
       getStar, hexStarsList, planetById
     };
 

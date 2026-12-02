@@ -81,7 +81,7 @@ const window = {
   addEventListener() {},
   removeEventListener() {},
   requestAnimationFrame(cb) { return 0; },
-  setTimeout(cb) { return 0; },
+  setTimeout(cb) { cb(); return 0; },
   clearTimeout() {},
   setInterval() { return 0; },
   clearInterval() {},
