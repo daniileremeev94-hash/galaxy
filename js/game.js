@@ -1,0 +1,853 @@
+/* ==========================================================================
+   Игровая логика: время, экономика, колонии, ИИ-фракции, очки, советы.
+   Состояние хранится отдельно от галактики: в сейв попадает только то,
+   что изменено игрой (колонии, владения, ресурсы), тела планет
+   восстанавливаются из сида.
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const D = (typeof module === 'object' && module.exports) ? require('./data.js') : root.DATA;
+  const GEN = (typeof module === 'object' && module.exports) ? require('./gen.js') : root.GEN;
+  const CFG = D.CONFIG;
+
+  const BOT_A = [
+    'Клан', 'Дом', 'Синдикат', 'Союз', 'Республика', 'Корпорация', 'Федерация',
+    'Династия', 'Совет', 'Альянс', 'Империя', 'Гильдия', 'Консорциум', 'Легион',
+    'Пакт', 'Круг', 'Орден', 'Трест', 'Регентство', 'Колония'
+  ];
+  const BOT_B = [
+    'Векс', 'Нор', 'Атлас', 'Керн', 'Тарн', 'Орион', 'Лиры', 'Гелиос', 'Ра', 'Плеяд',
+    'Драко', 'Феникс', 'Меркурий', 'Вега', 'Цефей', 'Сириус', 'Кассиопеи', 'Персея', 'Гидра', 'Зенит'
+  ];
+  const BOT_COLORS = [
+    '#ff7a7a', '#ffb066', '#ffe066', '#b6ff66', '#66ffb0', '#66e0ff',
+    '#7aa7ff', '#b07aff', '#ff7ad9', '#9aa7b8'
+  ];
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  function fmt(n) {
+    if (!isFinite(n)) return '0';
+    if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + ' млрд';
+    if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + ' млн';
+    if (Math.abs(n) >= 1e5) return Math.round(n / 1e3) + ' тыс';
+    if (Math.abs(n) >= 1000) return (n / 1000).toFixed(1) + ' тыс';
+    if (Math.abs(n) >= 100) return String(Math.round(n));
+    if (Math.abs(n) >= 10) return n.toFixed(1);
+    return n.toFixed(2);
+  }
+
+  // ---------- Создание мира ----------
+  function createGame(seed) {
+    const galaxy = GEN.generate(seed);
+    const state = {
+      seed: String(seed),
+      t: 0,                       // игровые часы
+      speed: 1,
+      day: 1,
+      galaxy,
+      player: {
+        id: 0, name: 'Игрок', rep: 50,
+        race: { env: 'land', size: 'medium' },
+        research: 0, techs: {},
+        res: {},
+        relations: {},            // botId -> -100..100
+        wars: {}                  // botId -> true
+      },
+      bots: [],
+      byOwner: new Map(),
+      colonies: new Map(),        // planetId -> colony
+      owners: new Map(),          // planetId -> factionId
+      expeditions: [],
+      queueEvents: [],
+      log: [],
+      advice: [],
+      scoreHistory: [],
+      stats: {
+        built: 0, colonized: 0, captured: 0,
+        maxPop: 0, repLost: 0, decisions: 0
+      },
+      flags: { aiInheritOffered: true }
+    };
+
+    for (const r of D.RESOURCES) state.player.res[r.key] = 0;
+    state.player.res.money = 1200;
+    state.player.res.steel = 250;
+    state.player.res.stone = 260;
+    state.player.res.wood = 240;
+    state.player.res.food = 400;
+    state.player.res.water = 400;
+    state.player.res.coal = 300;
+
+    return state;
+  }
+
+  // ---------- Имена и боты ----------
+  function botName(i) {
+    return BOT_A[i % BOT_A.length] + ' ' + BOT_B[Math.floor(i / BOT_A.length) % BOT_B.length];
+  }
+
+  function makeBots(state, count) {
+    const bots = [];
+    for (let i = 0; i < count; i++) {
+      bots.push({
+        id: i + 1,
+        name: botName(i),
+        color: BOT_COLORS[i % BOT_COLORS.length],
+        personality: ['trader', 'aggressor', 'isolate'][i % 3],
+        credits: 500,
+        nextExpand: 0
+      });
+    }
+    state.bots = bots;
+  }
+
+  // ---------- Поиск свободной планеты ----------
+  function suitablePlanet(state, minHab) {
+    const g = state.galaxy;
+    for (let attempt = 0; attempt < 4000; attempt++) {
+      const starIdx = Math.floor(Math.random() * g.totalStars);
+      const star = g.getStar(starIdx);
+      if (!star.planets.length) continue;
+      const p = star.planets[Math.floor(Math.random() * star.planets.length)];
+      if (p.hab < minHab) continue;
+      if (state.owners.has(p.id)) continue;
+      return p;
+    }
+    return null;
+  }
+
+  // ---------- Старт игры ----------
+  function startGame(state, opts) {
+    opts = opts || {};
+    const bots = opts.bots == null ? 100 : opts.bots;
+    makeBots(state, bots);
+    seedOwners(state);
+    return state;
+  }
+
+  function makeColony(state, planet, owner, pop, buildings) {
+    const col = {
+      planetId: planet.id,
+      owner,
+      pop: pop || 400,
+      happiness: 55,
+      buildings: buildings || { habitat: 1 },
+      queue: [],
+      recipe: 'steel',
+      founded: state.day,
+      massLeft: planet.massLeft,
+      lastFood: 0, lastWater: 0, lastPower: 0
+    };
+    state.colonies.set(planet.id, col);
+    state.owners.set(planet.id, owner);
+    if (!state.byOwner) state.byOwner = new Map();
+    if (!state.byOwner.has(owner)) state.byOwner.set(owner, []);
+    state.byOwner.get(owner).push(col);
+    return col;
+  }
+
+  function reindex(state) {
+    state.byOwner = new Map();
+    state.colonies.forEach(c => {
+      if (!state.byOwner.has(c.owner)) state.byOwner.set(c.owner, []);
+      state.byOwner.get(c.owner).push(c);
+    });
+  }
+
+  function seedOwners(state) {
+    // стартовая колония игрока
+    const home = suitablePlanet(state, 0.7);
+    if (home) {
+      home.hab = Math.max(home.hab, 0.9);
+      // гарантируем стартовые ресурсы в недрах
+      const dep = { coal: 1.0, iron: 1.15, stone: 1.0, water: 1.15, wood: 0.9, copper: 0.8, oil: 0.7, aluminum: 0.7 };
+      for (const k in home.deposits) if (!(k in dep)) dep[k] = home.deposits[k];
+      home.deposits = dep;
+      makeColony(state, home, 0, 5000, {
+        habitat: 5, mine: 1, farm: 1, well: 1, power: 1, lab: 1, factory: 1, warehouse: 1
+      });
+      state.player.homePlanet = home.id;
+      pushLog(state, 'Мир создан. Сид: ' + state.seed, 'info');
+      state.advice.push({
+        day: 1,
+        text: 'Старт: у вас одна колония. Постройте лабораторию и копите исследования — «Орбитальные полёты» открывают космопорт.',
+        impact: 'Без космопорта нельзя основать колонии.',
+        type: 'advice'
+      });
+      state.advice.push({
+        day: 1,
+        text: 'Цель первых дней: к 8-му дню выйти в космос, к 11-му — основать первое поселение на другой планете.',
+        impact: 'Кто выходит в космос позже — теряет свободные планеты соседям.',
+        type: 'advice'
+      });
+    }
+    // колонии ботов
+    for (const bot of state.bots) {
+      const p = suitablePlanet(state, 0.45);
+      if (!p) continue;
+      makeColony(state, p, bot.id, 3500, {
+        habitat: 3, mine: 1, farm: 1, well: 1, power: 1
+      });
+      bot.nextExpand = 8 + Math.random() * 10;
+    }
+  }
+
+  // ---------- Доступ к данным ----------
+  function planetOf(state, id) {
+    return state.galaxy.planetById(id);
+  }
+
+  function colonyAt(state, planetId) {
+    return state.colonies.get(planetId) || null;
+  }
+
+  function ownerOf(state, planetId) {
+    const v = state.owners.get(planetId);
+    return v === undefined ? null : v;
+  }
+
+  function factionName(state, id) {
+    if (id === 0) return 'Вы';
+    const b = state.bots[id - 1];
+    return b ? b.name : 'Фракция ' + id;
+  }
+
+  function factionColor(state, id) {
+    if (id === 0) return '#56d8ff';
+    const b = state.bots[id - 1];
+    return b ? b.color : '#888';
+  }
+
+  function playerColonies(state) {
+    return state.byOwner.get(0) || [];
+  }
+
+  function hasTech(state, key) {
+    return !!state.player.techs[key];
+  }
+
+  // ---------- Раса ----------
+  function raceOf(state) {
+    const r = state.player.race || { env: 'land', size: 'medium' };
+    const env = D.RACE_ENVS.find(e => e.key === r.env) || D.RACE_ENVS[0];
+    const size = D.RACE_SIZES.find(s => s.key === r.size) || D.RACE_SIZES[1];
+    const m = {
+      production: (env.mods.production || 1) * (size.mods.production || 1),
+      science: (env.mods.science || 1) * (size.mods.science || 1),
+      growth: (env.mods.growth || 1) * (size.mods.growth || 1),
+      build: (env.mods.build || 1),
+      scout: (env.mods.scout || 1),
+      colonize: env.mods.colonize || {}
+    };
+    return { env, size, m };
+  }
+
+  function colonizeFactor(state, planet) {
+    const { m } = raceOf(state);
+    const v = m.colonize[planet.typeKey];
+    return v || 1;
+  }
+
+  function planetHas(planet, key) {
+    return !!(planet.deposits && planet.deposits[key]);
+  }
+
+  // ---------- Экономика ----------
+  function incomeRates(state, col) {
+    const planet = planetOf(state, col.planetId);
+    const b = col.buildings;
+    const rates = {};
+    const r = k => (rates[k] = (rates[k] || 0));
+
+    const jobs = totalJobs(col);
+    const labor = col.pop * CFG.WORKER_SHARE;
+    const laborFactor = jobs > 0 ? Math.min(1, labor / jobs) : 1;
+
+    // энергия
+    let demand = 0, genCapacity = 0;
+    for (const key in b) {
+      const def = D.BUILDINGS[key];
+      if (!def) continue;
+      demand += (def.power || 0) * b[key];
+      if (def.gen) genCapacity += def.gen * b[key];
+    }
+    let supply = 0;
+    if (genCapacity > 0) {
+      const wantCoal = (genCapacity / 150) * 5;
+      const have = state.player.res.coal || 0;
+      const frac = wantCoal > 0 ? Math.min(1, have / wantCoal) : 1;
+      supply = genCapacity * frac;
+      if (wantCoal > 0) rates.coal = (rates.coal || 0) - wantCoal * frac;
+    }
+    const powerFactor = demand <= 0 ? 1 : clamp(supply / demand, 0.12, 1);
+    rates.electricity = (rates.electricity || 0) + supply - demand;
+
+    const happFactor = clamp(0.72 + col.happiness / 260, 0.5, 1);
+    const eff = laborFactor * powerFactor * happFactor
+
+    // шахта: добыча из недр
+    const mine = b.mine || 0;
+    if (mine > 0 && planet) {
+      const keys = Object.keys(planet.deposits)
+        .sort((a, b) => planet.deposits[b] - planet.deposits[a])
+        .slice(0, 6);
+      if (keys.length) {
+        const miningBonus = hasTech(state, 'mining') ? 1.3 : 1;
+        const total = mine * (D.BUILDINGS.mine.extract || 100) * miningBonus * eff;
+        const per = total / keys.length;
+        for (const key of keys) {
+          const rich = planet.deposits[key];
+          let amount = per * rich;
+          if (col.massLeft <= 0) break;
+          amount = Math.min(amount, col.massLeft);
+          if (amount <= 0) break;
+          col.massLeft -= amount;
+          rates[key] = (rates[key] || 0) + amount;
+        }
+      }
+    }
+
+    // фиксированные добытчики
+    for (const key in b) {
+      const def = D.BUILDINGS[key];
+      if (!def || !def.out) continue;
+      const needDeposit = def.key === 'well' ? 'water' : def.key === 'drill' ? 'oil' : def.key === 'sawmill' ? 'wood' : null;
+      if (needDeposit && planet && !planetHas(planet, needDeposit)) continue;
+      const mult = b[key] * eff;
+      for (const outKey in def.out) rates[outKey] = (rates[outKey] || 0) + def.out[outKey] * mult;
+      if (def.in) for (const inKey in def.in) rates[inKey] = (rates[inKey] || 0) - def.in[inKey] * mult;
+    }
+
+    // заводы и нефтезаводы
+    const factory = b.factory || 0;
+    if (factory > 0) {
+      const rec = D.RECIPES[col.recipe] || D.RECIPES.steel;
+      const bonus = hasTech(state, 'industry') ? 1.25 : 1;
+      const mult = factory * eff * bonus;
+      for (const k in rec.out) rates[k] = (rates[k] || 0) + rec.out[k] * mult;
+      for (const k in rec.in) rates[k] = (rates[k] || 0) - rec.in[k] * mult;
+    }
+    const refinery = b.refinery || 0;
+    if (refinery > 0) {
+      const rec = D.RECIPES.fuel;
+      const mult = refinery * eff;
+      for (const k in rec.out) rates[k] = (rates[k] || 0) + rec.out[k] * mult;
+      for (const k in rec.in) rates[k] = (rates[k] || 0) - rec.in[k] * mult;
+    }
+
+    // налоги и потребление населения
+    rates.money = (rates.money || 0) + col.pop * CFG.TAX_PER_POP_HOUR;
+    rates.food = (rates.food || 0) - col.pop * CFG.FOOD_PER_POP_HOUR;
+    rates.water = (rates.water || 0) - col.pop * CFG.WATER_PER_POP_HOUR;
+
+    // бонус расы к производству
+    const prod = raceOf(state).m.production;
+    for (const k in rates) if (rates[k] > 0) rates[k] *= prod;
+
+    return { rates, eff, powerFactor, laborFactor, demand, supply, jobs, labor };
+  }
+
+  function totalJobs(col) {
+    let jobs = 0;
+    for (const key in col.buildings) {
+      const def = D.BUILDINGS[key];
+      if (def) jobs += (def.jobs || 0) * col.buildings[key];
+    }
+    return jobs;
+  }
+
+  function housingOf(col) {
+    let h = 0;
+    for (const key in col.buildings) {
+      const def = D.BUILDINGS[key];
+      if (def && def.housing) h += def.housing * col.buildings[key];
+    }
+    return h;
+  }
+
+  // ---------- Шаг времени ----------
+  function advance(state, hours) {
+    if (!isFinite(hours) || hours <= 0) return;
+    let left = hours;
+    let guard = 0;
+    while (left > 1e-6 && guard++ < 50000) {
+      const step = Math.min(1, left);      // считаем экономику по часовым шагам
+      economyTick(state, step);
+      checkDay(state);
+      left -= step;
+    }
+  }
+
+  function economyTick(state, dt) {
+    state.t += dt;
+
+    const cols = state.byOwner.get(0) || [];
+
+    // валовые потоки, чтобы вычислить дефицит
+    const totals = {};
+    const detail = [];
+    for (const col of cols) {
+      const info = incomeRates(state, col);
+      detail.push({ col, info });
+      for (const k in info.rates) totals[k] = (totals[k] || 0) + info.rates[k] * dt;
+    }
+
+    // применяем к общему складу (дефицит бьёт по счастью)
+    for (const d of detail) {
+      const col = d.col;
+      d.info = d.info;
+      for (const k in d.info.rates) {
+        const delta = d.info.rates[k] * dt;
+        if (delta >= 0) {
+          state.player.res[k] = (state.player.res[k] || 0) + delta;
+        } else {
+          const need = -delta;
+          const have = state.player.res[k] || 0;
+          if (have >= need) state.player.res[k] = have - need;
+          else state.player.res[k] = 0;
+        }
+      }
+    }
+
+    // счастье и население
+    for (const d of detail) {
+      const col = d.col;
+      const foodNet = totals.food || 0;
+      const waterNet = totals.water || 0;
+      const powerNet = totals.electricity || 0;
+      let target = 50;
+      if (foodNet > 0) target += 12; else target -= 22;
+      if (waterNet > 0) target += 12; else target -= 26;
+      if (powerNet > 0 || d.info.demand === 0) target += 8; else target -= 15;
+      const housing = housingOf(col);
+      if (col.pop > housing) target -= 12;
+      target += hasTech(state, 'colony') ? 4 : 0;
+
+      col.happiness = clamp(col.happiness + (target - col.happiness) * 0.05 * dt, 0, 100);
+
+      const hab = Math.max(0.05, (planetOf(state, col.planetId) || { hab: 1 }).hab);
+      const room = housing * hab;
+      if (col.happiness > 45 && foodNet > 0 && waterNet > 0) {
+        col.pop *= 1 + 0.00035 * raceOf(state).m.growth * dt;
+      } else if (foodNet < 0 || waterNet < 0) {
+        col.pop *= 1 - 0.0009 * dt;
+      }
+      if (col.pop > room * 1.05) col.pop = Math.max(room * 0.99, col.pop * 0.999);
+      col.pop = Math.max(0, col.pop);
+
+      // строительство
+      if (col.queue.length) {
+        const job = col.queue[0];
+        job.left -= dt;
+        if (job.left <= 0) {
+          col.buildings[job.key] = (col.buildings[job.key] || 0) + 1;
+          col.queue.shift();
+          state.stats.built++;
+          pushLog(state, '🏗 Достроено: ' + (D.BUILDINGS[job.key] ? D.BUILDINGS[job.key].name : job.key) + ' на ' + planetOf(state, col.planetId).name, 'build');
+        }
+      }
+
+      // исследования
+      let lab = col.buildings.lab || 0;
+      if (lab > 0) {
+        state.player.research += lab * D.BUILDINGS.lab.research * d.info.eff * raceOf(state).m.science * dt;
+      }
+    }
+
+    // ограничение склада
+    const cap = storageCap(state);
+    if (cap > 0) {
+      for (const k in state.player.res) {
+        if (k === 'money' || k === 'bonds' || k === 'stocks') continue;
+        const limit = k === 'electricity' ? 2000 : cap;
+        if (state.player.res[k] > limit) state.player.res[k] = limit;
+      }
+    }
+    state.player.res.money = Math.max(-5000, state.player.res.money);
+    for (const k in state.player.res) if (state.player.res[k] < 0) state.player.res[k] = 0;
+
+    // экспедиции
+    for (let i = state.expeditions.length - 1; i >= 0; i--) {
+      const e = state.expeditions[i];
+      if (state.t >= e.arriveT) {
+        state.expeditions.splice(i, 1);
+        finishExpedition(state, e);
+      }
+    }
+
+    // ИИ
+    botTick(state, dt);
+
+    // техника безопасности: не гоняем больше суток за один вызов
+    if (state.t - state.lastBotCheck < 0) state.lastBotCheck = state.t;
+  }
+
+  function storageCap(state) {
+    let cap = 20000;
+    state.colonies.forEach(c => {
+      if (c.owner !== 0) return;
+      if (c.buildings.warehouse) cap += 4000 * c.buildings.warehouse;
+    });
+    return cap;
+  }
+
+  // ---------- Действия игрока ----------
+  function canBuild(state, col, key) {
+    const def = D.BUILDINGS[key];
+    if (!def) return { ok: false, why: 'Нет такой постройки' };
+    if (def.tech && !hasTech(state, def.tech)) return { ok: false, why: 'Нужна технология' };
+    for (const k in def.cost) {
+      if ((state.player.res[k] || 0) < def.cost[k]) {
+        return { ok: false, why: 'Не хватает: ' + D.RES_BY_KEY[k].name };
+      }
+    }
+    return { ok: true };
+  }
+
+  function build(state, col, key) {
+    const check = canBuild(state, col, key);
+    if (!check.ok) return check;
+    const def = D.BUILDINGS[key];
+    for (const k in def.cost) state.player.res[k] -= def.cost[k];
+    col.queue.push({ key, left: def.time / raceOf(state).m.build, total: def.time / raceOf(state).m.build });
+    pushLog(state, '🏗 Начато строительство: ' + def.name + ' на ' + planetOf(state, col.planetId).name, 'build');
+    return { ok: true };
+  }
+
+  function buyTech(state, key) {
+    const t = D.TECHS.find(x => x.key === key);
+    if (!t) return { ok: false, why: 'Нет технологии' };
+    if (state.player.techs[key]) return { ok: false, why: 'Уже изучено' };
+    if (state.player.research < t.cost) return { ok: false, why: 'Мало очков исследований' };
+    state.player.research -= t.cost;
+    state.player.techs[key] = true;
+    pushLog(state, '🔬 Изучена технология: ' + t.name, 'tech');
+    return { ok: true };
+  }
+
+  function canColonize(state, planet) {
+    if (!hasTech(state, 'colony')) return { ok: false, why: 'Нужна технология «Колонизация»' };
+    const hasPort = playerColonies(state).some(c => (c.buildings.spaceport || 0) > 0);
+    if (!hasPort) return { ok: false, why: 'Нужен космопорт' };
+    if (planet.hab < 0.15) return { ok: false, why: 'Планета непригодна для колонии' };
+    if (state.owners.has(planet.id)) return { ok: false, why: 'Планета уже занята' };
+    if (state.expeditions.some(e => e.planetId === planet.id)) return { ok: false, why: 'Туда уже летит экспедиция' };
+    const cf = colonizeFactor(state, planet);
+    const cost = { money: Math.round(600 / cf), steel: Math.round(120 / cf), food: Math.round(200 / cf) };
+    for (const k in cost) if ((state.player.res[k] || 0) < cost[k]) {
+      return { ok: false, why: 'Не хватает: ' + D.RES_BY_KEY[k].name + ' (' + cost[k] + ')' };
+    }
+    // логистика: один космопорт обеспечивает не больше 6 колоний
+    const ports = playerColonies(state).reduce((s, c) => s + (c.buildings.spaceport || 0), 0);
+    const colonies = playerColonies(state).length;
+    if (colonies > 4 + ports * 6) {
+      return { ok: false, why: 'Нужен ещё космопорт: он обеспечивает 6 колоний' };
+    }
+    return { ok: true, cost };
+  }
+
+  function colonize(state, planet) {
+    const check = canColonize(state, planet);
+    if (!check.ok) return check;
+    for (const k in check.cost) state.player.res[k] -= check.cost[k];
+    const home = nearestColony(state, planet);
+    const dist = home ? hexDistancePlanets(state, home, planet) : 4;
+    const hours = (2 + dist * 1.4) / colonizeFactor(state, planet);
+    state.expeditions.push({ planetId: planet.id, arriveT: state.t + hours, owner: 0 });
+    state.stats.decisions++;
+    pushLog(state, '🚀 Экспедиция к ' + planet.name + ', прибытие через ' + hours.toFixed(1) + ' ч', 'expedition');
+    return { ok: true, hours };
+  }
+
+  function nearestColony(state, planet) {
+    let best = null, bestD = Infinity;
+    state.colonies.forEach(c => {
+      if (c.owner !== 0) return;
+      const p = planetOf(state, c.planetId);
+      if (!p) return;
+      const d = hexDistBetween(state, p, planet);
+      if (d < bestD) { bestD = d; best = c; }
+    });
+    return best;
+  }
+
+  function hexDistBetween(state, a, b) {
+    const ga = state.galaxy;
+    const ha = starHexIndex(ga, a.starIdx);
+    const hb = starHexIndex(ga, b.starIdx);
+    if (ha < 0 || hb < 0) return 6;
+    return GEN.hexDistance(ha % ga.cols, (ha / ga.cols) | 0, hb % ga.cols, (hb / ga.cols) | 0);
+  }
+
+  function hexDistancePlanets(state, colony, planet) {
+    const a = planetOf(state, colony.planetId);
+    if (!a) return 4;
+    return hexDistBetween(state, a, planet);
+  }
+
+  function starHexIndex(galaxy, starIdx) {
+    // обратный поиск: звёздный гекс, в котором лежит звезда
+    let lo = 0, hi = galaxy.nHex - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const start = galaxy.starStart[mid];
+      const end = galaxy.starStart[mid + 1];
+      if (starIdx < start) hi = mid - 1;
+      else if (starIdx >= end) lo = mid + 1;
+      else return mid;
+    }
+    return -1;
+  }
+
+  function finishExpedition(state, e) {
+    const planet = planetOf(state, e.planetId);
+    if (!planet || state.owners.has(planet.id)) return;
+    planet.hab = Math.max(planet.hab, 0.2);
+    makeColony(state, planet, e.owner, 300, { habitat: 1 });
+    state.stats.colonized++;
+    pushLog(state, '🏙 Колония основана: ' + planet.name + ' (' + planet.typeName + ')', 'colony');
+  }
+
+  // ---------- Дипломатия (упрощённо) ----------
+  function relation(state, botId) {
+    const v = state.player.relations[botId];
+    return v === undefined ? 0 : v;
+  }
+
+  function changeRelation(state, botId, delta) {
+    state.player.relations[botId] = clamp(relation(state, botId) + delta, -100, 100);
+  }
+
+  function requestPermission(state, planet) {
+    const owner = ownerOf(state, planet.id);
+    if (owner === null || owner === 0) return { ok: false, why: 'Планета свободна' };
+    const rel = relation(state, owner);
+    const friendly = rel >= 25 || state.player.wars[owner] !== true && rel > 0;
+    if (friendly) {
+      changeRelation(state, owner, 8);
+      const col = state.colonies.get(planet.id);
+      if (col) { col.owner = 0; col.pop *= 0.9; }
+      state.owners.set(planet.id, 0);
+      reindex(state);
+      state.player.res.money = Math.max(0, state.player.res.money - 50);
+      pushLog(state, '🤝 ' + factionName(state, owner) + ' разрешил заселить ' + planet.name, 'diplomacy');
+      return { ok: true, granted: true };
+    }
+    changeRelation(state, owner, -5);
+    pushLog(state, '❌ ' + factionName(state, owner) + ' отказал в заселении ' + planet.name, 'diplomacy');
+    return { ok: true, granted: false };
+  }
+
+  function forceCapture(state, planet) {
+    const owner = ownerOf(state, planet.id);
+    if (owner === null) return { ok: false, why: 'Планета свободна' };
+    if (owner === 0) return { ok: false, why: 'Это ваша планета' };
+    const myScore = scoreOf(state, 0);
+    const theirScore = owner === 0 ? myScore : scoreOf(state, owner);
+    const success = myScore >= theirScore * 1.15;
+    state.player.wars[owner] = true;
+    changeRelation(state, owner, -40);
+    state.player.rep = clamp(state.player.rep - 25, 0, 100);
+    state.stats.repLost += 25;
+    state.stats.decisions++;
+    if (success) {
+      const col = state.colonies.get(planet.id);
+      if (col) { col.owner = 0; col.pop *= 0.5; col.happiness = 30; }
+      state.owners.set(planet.id, 0);
+      reindex(state);
+      state.stats.captured++;
+      pushLog(state, '⚔ Планета ' + planet.name + ' захвачена силой. Репутация −25, война с ' + factionName(state, owner), 'war');
+      return { ok: true, captured: true };
+    }
+    pushLog(state, '⚔ Атака на ' + planet.name + ' отбита. Репутация −25, война с ' + factionName(state, owner), 'war');
+    return { ok: true, captured: false };
+  }
+
+  // ---------- ИИ ----------
+  function botTick(state, dt) {
+    for (const bot of state.bots) {
+      bot.nextExpand -= dt;
+      if (bot.nextExpand > 0) continue;
+      bot.nextExpand = 6 + Math.random() * 14;
+      // расширение: ищем свободную планету рядом со своими колониями
+      if (Math.random() > 0.5) continue;
+      const own = state.byOwner.get(bot.id) || [];
+      if (!own.length) continue;
+      if (own.length > 24) continue;
+      const src = own[Math.floor(Math.random() * own.length)];
+      const srcPlanet = planetOf(state, src.planetId);
+      if (!srcPlanet) continue;
+      const hex = starHexIndex(state.galaxy, srcPlanet.starIdx);
+      if (hex < 0) continue;
+      const nb = GEN.neighbors(hex % state.galaxy.cols, (hex / state.galaxy.cols) | 0, state.galaxy.cols, state.galaxy.rows);
+      if (!nb.length) continue;
+      const targetHex = nb[Math.floor(Math.random() * nb.length)];
+      const stars = state.galaxy.hexStarsList(targetHex);
+      if (!stars.length) continue;
+      const star = state.galaxy.getStar(stars[Math.floor(Math.random() * stars.length)]);
+      if (!star.planets.length) continue;
+      const p = star.planets[Math.floor(Math.random() * star.planets.length)];
+      if (state.owners.has(p.id) || p.hab < 0.2) continue;
+      makeColony(state, p, bot.id, 2500, { habitat: 2, mine: 1, farm: 1, power: 1 });
+    }
+  }
+
+  // ---------- Очки ----------
+  function scoreOf(state, factionId) {
+    let score = 0;
+    let pop = 0, cols = 0, builds = 0;
+    state.colonies.forEach(c => {
+      if (c.owner !== factionId) return;
+      cols++;
+      pop += c.pop;
+      for (const k in c.buildings) builds += c.buildings[k];
+    });
+    score += cols * 10 + pop / 1000 + builds * 5;
+    if (factionId === 0) {
+      let techs = 0;
+      for (const k in state.player.techs) if (state.player.techs[k]) techs++;
+      score += techs * 100 + state.player.research / 100 + state.player.res.money / 500;
+    } else {
+      score += Math.min(20, cols) * 2;
+    }
+    return Math.round(score);
+  }
+
+  function playerStats(state) {
+    let pop = 0, cols = 0, builds = 0, mass = 0;
+    state.colonies.forEach(c => {
+      if (c.owner !== 0) return;
+      cols++;
+      pop += c.pop;
+      for (const k in c.buildings) builds += c.buildings[k];
+      mass += c.massLeft;
+    });
+    return { pop, cols, builds, mass, score: scoreOf(state, 0) };
+  }
+
+  // ---------- Сутки: рейтинг и советы ----------
+  function checkDay(state) {
+    const day = 1 + Math.floor(state.t / CFG.DAY_HOURS);
+    if (day === state.day) return;
+    state.day = day;
+    const st = playerStats(state);
+    state.scoreHistory.push({ day, score: st.score, pop: Math.round(st.pop), cols: st.cols });
+    if (state.scoreHistory.length > 400) state.scoreHistory.shift();
+
+    // советы
+    const totals = netRates(state);
+    const add = (text, impact, type) => {
+      // не повторяем один и тот же совет чаще, чем раз в 5 дней
+      const recent = state.advice.slice(-16);
+      if (recent.some(a => a.text === text && day - a.day < 5)) return;
+      state.advice.push({ day, text, impact, type: type || 'advice' });
+      if (state.advice.length > 200) state.advice.shift();
+    };
+
+    if (totals.food < -0.5) add('Не хватает еды: ' + fmt(totals.food) + ' т/ч. Построй фермы или сократи население.', 'Голод снижает счастье и население.');
+    if (totals.water < -0.5) add('Не хватает воды: ' + fmt(totals.water) + ' т/ч. Нужны водозаборы.', 'Нехватка воды сильнее всего бьёт по счастью.');
+    if (totals.electricity < -0.5) add('Дефицит электричества: ' + fmt(totals.electricity) + ' МВт·ч/ч. Построй электростанцию — заводы работают вполсилы.', 'Низкая эффективность всех построек.');
+    if (state.player.res.money < 0) add('Казна в минусе: ' + fmt(state.player.res.money) + '. Повышай население или сокращай расходы.', 'Невозможно платить за экспедиции.');
+    if (state.player.res.money < 200 && state.player.res.money >= 0) add('Денег мало (' + fmt(state.player.res.money) + '). Экспедиции могут остановиться.', 'Риск потерять темп расширения.');
+
+    // истощение недр
+    state.colonies.forEach(c => {
+      if (c.owner !== 0) return;
+      const p = planetOf(state, c.planetId);
+      if (!p) return;
+      if (c.massLeft / p.mass < 0.2 && (c.buildings.mine || 0) > 0) {
+        add('Запасы ' + p.name + ' истощены на ' + Math.round((1 - c.massLeft / p.mass) * 100) + '%. Шахты скоро остановятся.', 'Добыча упадёт — ищи новые планеты.', 'warning');
+      }
+    });
+
+    // войны
+    for (const bid in state.player.wars) {
+      if (!state.player.wars[bid]) continue;
+      const theirs = scoreOf(state, Number(bid));
+      if (theirs > st.score) add('Война с ' + factionName(state, Number(bid)) + ': противник сильнее (' + theirs + ' против ' + st.score + ').', 'Плохая война — попробуй мир или союз.', 'war');
+    }
+
+    if (st.cols > 0) {
+      const ports = playerColonies(state).reduce((s, c) => s + (c.buildings.spaceport || 0), 0);
+      if (ports === 0 && state.player.research > 400) add('Исследования идут, но космопорта нет. Построй его — без него нет колоний.', 'Тормозит выход в космос.');
+    }
+
+    // автосейв-хук
+    state.dirty = true;
+  }
+
+  function netRates(state) {
+    const totals = {};
+    state.colonies.forEach(c => {
+      if (c.owner !== 0) return;
+      const info = incomeRates(state, c);
+      for (const k in info.rates) totals[k] = (totals[k] || 0) + info.rates[k];
+    });
+    return totals;
+  }
+
+  // ---------- Лог ----------
+  function pushLog(state, text, type) {
+    state.log.push({ t: state.t, day: state.day, text, type: type || 'info' });
+    if (state.log.length > 300) state.log.shift();
+  }
+
+  // ---------- Сохранение ----------
+  function serialize(state) {
+    const colonies = [];
+    state.colonies.forEach(c => colonies.push(c));
+    const owners = [];
+    state.owners.forEach((v, k) => owners.push([k, v]));
+    return {
+      v: 2,
+      seed: state.seed, t: state.t, day: state.day, speed: state.speed,
+      player: state.player,
+      bots: state.bots,
+      colonies, owners,
+      expeditions: state.expeditions,
+      log: state.log,
+      advice: state.advice,
+      scoreHistory: state.scoreHistory,
+      stats: state.stats
+    };
+  }
+
+  function deserialize(save) {
+    if (!save || save.v !== 2) return null;
+    const state = createGame(save.seed);
+    state.t = save.t;
+    state.day = save.day;
+    state.speed = save.speed || 1;
+    state.player = save.player;
+    state.bots = save.bots;
+    state.colonies = new Map();
+    for (const c of save.colonies) {
+      state.colonies.set(c.planetId, c);
+      const p = planetOf(state, c.planetId);
+      if (p) p.massLeft = c.massLeft;
+    }
+    state.owners = new Map(save.owners);
+    state.expeditions = save.expeditions || [];
+    state.log = save.log || [];
+    state.advice = save.advice || [];
+    state.scoreHistory = save.scoreHistory || [];
+    state.stats = save.stats || state.stats;
+    reindex(state);
+    return state;
+  }
+
+  const API = {
+    createGame, startGame, advance, serialize, deserialize,
+    build, colonize, canColonize, canBuild, buyTech,
+    requestPermission, forceCapture,
+    colonyAt, ownerOf, factionName, factionColor, relation, changeRelation,
+    playerColonies, scoreOf, playerStats, netRates, incomeRates,
+    planetOf, starHexIndex, housingOf, totalJobs, storageCap,
+    hasTech, fmt, pushLog, clamp, raceOf, colonizeFactor
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = API;
+  else root.GAME = API;
+})(typeof self !== 'undefined' ? self : this);

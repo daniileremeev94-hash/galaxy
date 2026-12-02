@@ -1,0 +1,390 @@
+/* ==========================================================================
+   Генерация галактики: 144x100 гексов, 5 чёрных дыр со кольцами,
+   туманности, метеоритные поля, 32 000 звёзд, 235 000 планет, 30 000 карликов.
+   Тела планет создаются лениво (по запросу) — в памяти только то, что нужно.
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const D = (typeof module === 'object' && module.exports) ? require('./data.js') : root.DATA;
+  const CFG = D.CONFIG;
+  const SQRT3 = Math.sqrt(3);
+
+  // ---------- ГПСЧ ----------
+  function hashStr(s) {
+    let h = 2166136261 >>> 0;
+    s = String(s);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h >>> 0;
+  }
+
+  function mulberry(a) {
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function rngFor() {
+    const parts = Array.prototype.slice.call(arguments);
+    let seed = 0;
+    for (const p of parts) seed = (Math.imul(seed ^ hashStr(p), 2654435761) >>> 0);
+    const next = mulberry(seed || 1);
+    return {
+      next,
+      int: n => Math.floor(next() * n),
+      range: (a, b) => a + Math.floor(next() * (b - a + 1)),
+      pick: arr => arr[Math.floor(next() * arr.length)],
+      shuffle(arr) {
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(next() * (i + 1));
+          const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+        }
+        return arr;
+      }
+    };
+  }
+
+  // ---------- Геометрия ----------
+  function hexCenter(col, row, size) {
+    return { x: size * SQRT3 * (col + 0.5 * (row & 1)), y: size * 1.5 * row };
+  }
+
+  function hexCorners(cx, cy, size) {
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 180 * (60 * i - 30);
+      pts.push([cx + size * Math.cos(a), cy + size * Math.sin(a)]);
+    }
+    return pts;
+  }
+
+  function mapSize(cols, rows, size) {
+    return { w: size * SQRT3 * (cols + 0.5), h: size * 1.5 * (rows - 1) + 2 * size };
+  }
+
+  function offsetToCube(col, row) {
+    const x = col - (row - (row & 1)) / 2;
+    const z = row;
+    return { x, y: -x - z, z };
+  }
+
+  function hexDistance(c1, r1, c2, r2) {
+    const a = offsetToCube(c1, r1), b = offsetToCube(c2, r2);
+    return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.z - b.z));
+  }
+
+  const NEIGH = [[+1, 0], [0, -1], [-1, -1], [-1, 0], [-1, +1], [0, +1]];
+  const NEIGH_ODD = [[+1, 0], [+1, -1], [0, -1], [-1, 0], [0, +1], [+1, +1]];
+
+  function neighbors(col, row, cols, rows) {
+    const del = (row & 1) ? NEIGH_ODD : NEIGH;
+    const out = [];
+    for (let i = 0; i < 6; i++) {
+      const c = col + del[i][0], r = row + del[i][1];
+      if (c >= 0 && c < cols && r >= 0 && r < rows) out.push(r * cols + c);
+    }
+    return out;
+  }
+
+  // ---------- Генерация мира ----------
+  function generate(seed) {
+    const cols = CFG.HEX_W, rows = CFG.HEX_H, nHex = cols * rows;
+    const rnd = rngFor(seed, 'galaxy');
+
+    const kind = new Uint8Array(nHex);       // 0 звезда, 1 туманность, 2 метеориты, 3 ЧД
+    const bhRing = new Uint8Array(nHex);     // 0 ядро, 1..3 кольца (только для kind=3)
+    const bhIndex = new Int8Array(nHex).fill(-1);
+    const nebulaDensity = new Uint8Array(nHex);
+    const meteorDensity = new Uint8Array(nHex);
+
+    // --- 1. Чёрные дыры: ядро + 3 кольца (6/12/18 гексов) ---
+    const bhCenters = [];
+    const spots = [
+      [0.17, 0.26], [0.73, 0.20], [0.50, 0.54], [0.26, 0.79], [0.82, 0.74]
+    ];
+    for (let b = 0; b < CFG.BH_COUNT; b++) {
+      let placed = false;
+      for (let attempt = 0; attempt < 40 && !placed; attempt++) {
+        const col = Math.round(spots[b][0] * cols + (rnd.next() - 0.5) * 8);
+        const row = Math.round(spots[b][1] * rows + (rnd.next() - 0.5) * 8);
+        if (col < 4 || row < 4 || col > cols - 5 || row > rows - 5) continue;
+        let far = true;
+        for (const c of bhCenters) {
+          if (hexDistance(col, row, c.col, c.row) < 30) { far = false; break; }
+        }
+        if (!far) continue;
+        bhCenters.push({ col, row });
+        placed = true;
+      }
+      if (!placed) bhCenters.push({ col: Math.round(spots[b][0] * cols), row: Math.round(spots[b][1] * rows) });
+    }
+
+    for (let b = 0; b < bhCenters.length; b++) {
+      const c = bhCenters[b];
+      for (let dr = -3; dr <= 3; dr++) {
+        for (let dc = -3; dc <= 3; dc++) {
+          const col = c.col + dc, row = c.row + dr;
+          if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+          const dist = hexDistance(col, row, c.col, c.row);
+          if (dist > 3) continue;
+          const i = row * cols + col;
+          kind[i] = D.KIND.BLACKHOLE;
+          bhRing[i] = dist;
+          bhIndex[i] = b;
+        }
+      }
+    }
+
+    // --- 2. Свободные гексы: туманности, метеориты, звёзды ---
+    const free = [];
+    for (let i = 0; i < nHex; i++) if (kind[i] !== D.KIND.BLACKHOLE) free.push(i);
+    rnd.shuffle(free);
+
+    let p = 0;
+    const putClusters = (count, kindValue, minR, maxR) => {
+      let left = count;
+      let guard = 0;
+      while (left > 0 && guard++ < 5000) {
+        if (p >= free.length) break;
+        const center = free[p++];
+        if (kind[center] !== 0) continue;
+        const col = center % cols, row = (center / cols) | 0;
+        const radius = rnd.range(minR, maxR);
+        const area = [center];
+        for (let d = 1; d <= radius; d++) {
+          for (const nb of neighbors(col, row, cols, rows)) {
+            const nc = nb % cols, nr = (nb / cols) | 0;
+            if (hexDistance(nc, nr, col, row) === d && kind[nb] === 0 && area.indexOf(nb) < 0) area.push(nb);
+          }
+        }
+        rnd.shuffle(area);
+        for (const cell of area) {
+          if (left <= 0) break;
+          if (kind[cell] !== 0) continue;
+          kind[cell] = kindValue;
+          if (kindValue === D.KIND.NEBULA) nebulaDensity[cell] = 90 + rnd.int(120);
+          else meteorDensity[cell] = 100 + rnd.int(140);
+          left--;
+        }
+      }
+    };
+    putClusters(CFG.NEBULAE, D.KIND.NEBULA, 1, 3);
+    putClusters(CFG.METEORS, D.KIND.METEOR, 0, 2);
+
+    // всё оставшееся — звёздные гексы
+    let starHexes = 0;
+    for (let i = 0; i < nHex; i++) if (kind[i] === 0) starHexes++;
+
+    // --- 3. Звёзды по гексам (0..4), ровно 32 000 ---
+    const perHexPool = [];
+    [[0, 660], [1, 494], [2, 6553], [3, 3600], [4, 1900]].forEach(([cnt, num]) => {
+      for (let k = 0; k < num; k++) perHexPool.push(cnt);
+    });
+    rnd.shuffle(perHexPool);
+
+    const hexStars = new Uint8Array(nHex);
+    const starStart = new Uint32Array(nHex + 1);
+    let si = 0, hi = 0;
+    for (let i = 0; i < nHex; i++) {
+      starStart[i] = si;
+      if (kind[i] === D.KIND.STAR) {
+        const cnt = perHexPool[hi++] || 0;
+        hexStars[i] = cnt;
+        si += cnt;
+      }
+    }
+    starStart[nHex] = si;
+    const totalStars = si;
+
+    // --- 4. Классы звёзд: ровно по ТЗ ---
+    const classQuota = [6720, 4160, 5760, 6080, 3200, 2560, 2240, 1280];
+    const classPool = [];
+    classQuota.forEach((num, cls) => { for (let k = 0; k < num; k++) classPool.push(cls); });
+    rnd.shuffle(classPool);
+    const starClass = new Uint8Array(totalStars);
+    for (let i = 0; i < totalStars; i++) starClass[i] = classPool[i] || 0;
+
+    // --- 5. Планеты у звёзд: 0..15, ровно 235 000 ---
+    const planetsPerStar = new Uint8Array(totalStars);
+    {
+      let sum = 0;
+      for (let i = 0; i < totalStars; i++) { const c = rnd.int(16); planetsPerStar[i] = c; sum += c; }
+      // подгоняем к точному числу
+      let guard = 0;
+      while (sum > CFG.PLANETS && guard++ < 5000000) {
+        const i = rnd.int(totalStars);
+        if (planetsPerStar[i] > 0) { planetsPerStar[i]--; sum--; }
+      }
+      while (sum < CFG.PLANETS && guard++ < 10000000) {
+        const i = rnd.int(totalStars);
+        if (planetsPerStar[i] < 15) { planetsPerStar[i]++; sum++; }
+      }
+      if (sum !== CFG.PLANETS) throw new Error('Планеты: ' + sum);
+    }
+
+    // --- 6. Карликовые планеты: 0..2, ровно 30 000 ---
+    const dwarfsPerStar = new Uint8Array(totalStars);
+    {
+      let sum = 0;
+      for (let i = 0; i < totalStars; i++) {
+        const r = rnd.next();
+        const c = r < 0.28 ? 0 : r < 0.78 ? 1 : 2;
+        dwarfsPerStar[i] = c;
+        sum += c;
+      }
+      let guard = 0;
+      while (sum > CFG.DWARFS && guard++ < 2000000) {
+        const i = rnd.int(totalStars);
+        if (dwarfsPerStar[i] > 0) { dwarfsPerStar[i]--; sum--; }
+      }
+      while (sum < CFG.DWARFS && guard++ < 5000000) {
+        const i = rnd.int(totalStars);
+        if (dwarfsPerStar[i] < 2) { dwarfsPerStar[i]++; sum++; }
+      }
+    }
+
+    // --- 7. Типы планет: ровно 235 000 по квотам ---
+    const typeQuota = [94000, 45000, 31000, 13000, 27000, 25000];
+    const typePool = [];
+    typeQuota.forEach((num, t) => { for (let k = 0; k < num; k++) typePool.push(t); });
+    rnd.shuffle(typePool);
+    const planetType = new Uint8Array(CFG.PLANETS);
+    for (let i = 0; i < CFG.PLANETS; i++) planetType[i] = typePool[i];
+
+    // --- 8. Начало планет у каждой звезды ---
+    const starPlanetStart = new Uint32Array(totalStars + 1);
+    let acc = 0;
+    for (let i = 0; i < totalStars; i++) { starPlanetStart[i] = acc; acc += planetsPerStar[i]; }
+    starPlanetStart[totalStars] = acc;
+
+    // --- 9. Ленивое создание тел ---
+    const starCache = new Map();
+    const planetCache = new Map();
+
+    const RAW_POOL = {
+      desert:      ['iron', 'copper', 'sand', 'sulfur', 'tungsten', 'gold', 'silver', 'uranium'],
+      continental: ['wood', 'water', 'iron', 'coal', 'oil', 'stone', 'copper', 'zinc'],
+      ocean:       ['water', 'hydrogen', 'oxygen', 'oil', 'salt'],
+      metal:       ['iron', 'copper', 'aluminum', 'zinc', 'lead', 'tungsten', 'gold', 'silver', 'uranium'],
+      gasGiant:    ['hydrogen', 'oxygen', 'sulfur'],
+      solidGiant:  ['iron', 'uranium', 'tungsten', 'titaniumOre', 'gold', 'silver']
+    };
+    const TYPE_KEYS = ['desert', 'continental', 'ocean', 'metal', 'gasGiant', 'solidGiant'];
+
+    function makePlanet(starIdx, index, isDwarf) {
+      const id = starIdx * 20 + index;
+      if (planetCache.has(id)) return planetCache.get(id);
+      const rndP = rngFor(seed, 'p', starIdx, index, isDwarf ? 'd' : 'p');
+      const typeCode = isDwarf ? (rndP.next() < 0.5 ? 3 : 0) : planetType[starPlanetStart[starIdx] + index];
+      const ptype = D.PLANET_TYPES[typeCode];
+      const tkey = TYPE_KEYS[typeCode];
+
+      const massBase = ptype.mass;
+      const mass = Math.round(massBase[0] + rndP.next() * (massBase[1] - massBase[0]));
+      const massLeft = isDwarf ? Math.round(mass * 0.02) : mass;
+
+      // расстояние и температура
+      const starInfo = D.STAR_CLASSES[starClass[starIdx]];
+      const distance = 0.2 + index * 0.18 + rndP.next() * 0.05;
+      const greenhouse = { desert: 40, continental: 15, ocean: 30, metal: 0, gasGiant: 5, solidGiant: -10 }[tkey] || 0;
+      let temp = 278 * Math.pow(starInfo.lum, 0.25) / Math.sqrt(distance) + greenhouse;
+      temp = Math.max(-220, Math.min(1200, Math.round(temp)));
+
+      const pool = (RAW_POOL[tkey] || RAW_POOL.desert).filter(k => k !== 'salt' && k !== 'titaniumOre');
+      const depositCount = 3 + rndP.int(4);
+      const deposits = {};
+      const chosen = rndP.shuffle(pool.slice()).slice(0, Math.min(depositCount, pool.length));
+      for (const key of chosen) deposits[key] = 0.25 + rndP.next() * 1.15;
+
+      const nameIdx = starIdx + 1;
+      const suffix = isDwarf ? ' карлик' : ' ' + (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o'][index] || index);
+
+      const planet = {
+        id, starIdx, index, isDwarf,
+        typeCode, typeKey: ptype.key, typeName: ptype.name,
+        name: 'P-' + nameIdx + suffix,
+        mass, massLeft,
+        distance, temperature: temp,
+        tempMin: Math.round(temp - 12 - Math.abs(temp) * 0.04),
+        tempMax: Math.round(temp + 12 + Math.abs(temp) * 0.04),
+        hab: ptype.hab * (isDwarf ? 0.4 : 1),
+        deposits,
+        richnessFactor: 1 + (rndP.next() - 0.5) * 0.2
+      };
+      planetCache.set(id, planet);
+      return planet;
+    }
+
+    function getStar(starIdx) {
+      if (starCache.has(starIdx)) return starCache.get(starIdx);
+      const n = planetsPerStar[starIdx];
+      const d = dwarfsPerStar[starIdx];
+      const planets = [];
+      for (let k = 0; k < n; k++) planets.push(makePlanet(starIdx, k, false));
+      const dwarfs = [];
+      for (let k = 0; k < d; k++) dwarfs.push(makePlanet(starIdx, 15 + k, true));
+      const star = {
+        index: starIdx,
+        classIdx: starClass[starIdx],
+        className: D.STAR_CLASSES[starClass[starIdx]].name,
+        color: D.STAR_CLASSES[starClass[starIdx]].color,
+        temperature: D.STAR_CLASSES[starClass[starIdx]].temp,
+        luminosity: D.STAR_CLASSES[starClass[starIdx]].lum,
+        planets, dwarfs
+      };
+      starCache.set(starIdx, star);
+      return star;
+    }
+
+    function hexStarsList(hexIdx) {
+      const out = [];
+      const start = starStart[hexIdx], cnt = hexStars[hexIdx];
+      for (let k = 0; k < cnt; k++) out.push(start + k);
+      return out;
+    }
+
+    function planetById(id) {
+      const starIdx = Math.floor(id / 20);
+      const index = id % 20;
+      const star = getStar(starIdx);
+      if (index < 15) return star.planets[index] || null;
+      return star.dwarfs[index - 15] || null;
+    }
+
+    const galaxy = {
+      seed: String(seed),
+      cols, rows, nHex,
+      kind, bhRing, bhIndex, bhCenters,
+      nebulaDensity, meteorDensity,
+      hexStars, starStart, starClass, planetsPerStar, dwarfsPerStar,
+      starPlanetStart, planetType,
+      totalStars, starHexes,
+      getStar, hexStarsList, planetById
+    };
+
+    return galaxy;
+  }
+
+  // ---------- Геометрия для отрисовки ----------
+  function makeGalaxyGeometry(g, size) {
+    return {
+      size,
+      sizeW: mapSize(g.cols, g.rows, size).w,
+      sizeH: mapSize(g.cols, g.rows, size).h,
+      center: (hexIdx) => hexCenter(hexIdx % g.cols, (hexIdx / g.cols) | 0, size),
+      corners: hexCorners
+    };
+  }
+
+  const API = {
+    generate, rngFor, hashStr, hexCenter, hexCorners, mapSize,
+    offsetToCube, hexDistance, neighbors, makeGalaxyGeometry
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = API;
+  else root.GEN = API;
+})(typeof self !== 'undefined' ? self : this);

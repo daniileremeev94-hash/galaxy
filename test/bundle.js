@@ -1,0 +1,33 @@
+/* Собирает игру в один самодостаточный index.html:
+   CSS и все скрипты встраиваются внутрь, внешних файлов не нужно. */
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = p => fs.readFileSync(path.join(root, p), 'utf8');
+
+let html = read('index.html');
+const css = read('style.css');
+const js = ['js/data.js', 'js/gen.js', 'js/game.js', 'js/ui.js'].map(read);
+
+html = html.replace(
+  '<link rel="stylesheet" href="style.css">',
+  '<style>\n' + css + '\n</style>'
+);
+
+const tags = [
+  '<script src="js/data.js"></script>',
+  '<script src="js/gen.js"></script>',
+  '<script src="js/game.js"></script>',
+  '<script src="js/ui.js"></script>'
+];
+
+tags.forEach((tag, i) => {
+  // защита на случай, если внутри скрипта встретится </script>
+  const safe = js[i].replace(/<\/script/gi, '<\\/script');
+  html = html.replace(tag, '<script>\n' + safe + '\n</script>');
+});
+
+const out = path.join(root, 'galaxy-single.html');
+fs.writeFileSync(out, html, 'utf8');
+console.log('готово:', out, (fs.statSync(out).size / 1024).toFixed(1) + ' КБ');
