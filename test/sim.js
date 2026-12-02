@@ -39,7 +39,7 @@ function tryBuild() {
   return false;
 }
 
-const techOrder = ['orbital', 'colony', 'industry', 'mining', 'gravgen'];
+const techOrder = ['writing', 'trade', 'metallurgy', 'electricity', 'orbital', 'colony'];
 function tryTech() {
   for (const key of techOrder) {
     if (state.player.techs[key]) continue;

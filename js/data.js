@@ -83,54 +83,54 @@
   // ---------- Постройки ----------
   const BUILDINGS = {
     habitat: {
-      key: 'habitat', name: 'Жилой блок', icon: '🏠',
-      desc: 'Даёт место для 1 200 человек.',
-      cost: { stone: 40, steel: 10 }, time: 6, jobs: 0, power: 2, housing: 1200
+      key: 'habitat', name: 'Хижина', icon: '🛖',
+      desc: 'Простое жильё для племени. 600 человек.',
+      cost: { wood: 25, stone: 15 }, time: 5, jobs: 0, power: 0, housing: 600
     },
     mine: {
-      key: 'mine', name: 'Шахта', icon: '⛏',
-      desc: 'Добывает до 4 ресурсов из недр планеты.',
-      cost: { wood: 30, stone: 20 }, time: 5, jobs: 140, power: 4, extract: 120
+      key: 'mine', name: 'Собиратели', icon: '⛏',
+      desc: 'Добывают камень, дерево и руду из недр.',
+      cost: { wood: 20, stone: 10 }, time: 4, jobs: 120, power: 0, extract: 100
     },
     drill: {
       key: 'drill', name: 'Буровая', icon: '🛢',
       desc: 'Качает нефть. Нужны залежи нефти.',
-      cost: { steel: 25, stone: 15 }, time: 6, jobs: 120, power: 6, out: { oil: 40 }
+      cost: { steel: 25, stone: 15 }, time: 6, jobs: 120, power: 0, out: { oil: 40 }
     },
     well: {
-      key: 'well', name: 'Водозабор', icon: '💧',
-      desc: 'Качает воду. Нужны запасы воды.',
-      cost: { stone: 20, wood: 15 }, time: 4, jobs: 60, power: 2, out: { water: 70 }
+      key: 'well', name: 'Колодец', icon: '💧',
+      desc: 'Даёт воду племени.',
+      cost: { wood: 15, stone: 5 }, time: 3, jobs: 40, power: 0, out: { water: 40 }
     },
     farm: {
-      key: 'farm', name: 'Ферма', icon: '🌾',
-      desc: 'Производит еду, потребляет воду.',
-      cost: { wood: 25, stone: 10 }, time: 5, jobs: 100, power: 2, in: { water: 8 }, out: { food: 45 }
+      key: 'farm', name: 'Поле', icon: '🌾',
+      desc: 'Выращивает еду, потребляет воду.',
+      cost: { wood: 20 }, time: 4, jobs: 80, power: 0, in: { water: 6 }, out: { food: 30 }
     },
     sawmill: {
       key: 'sawmill', name: 'Лесопилка', icon: '🌲',
       desc: 'Заготавливает дерево.',
-      cost: { wood: 10, stone: 10 }, time: 4, jobs: 60, power: 2, out: { wood: 40 }
+      cost: { wood: 10, stone: 10 }, time: 4, jobs: 60, power: 0, out: { wood: 40 }
     },
     power: {
       key: 'power', name: 'Электростанция', icon: '🔌',
       desc: 'Сжигает уголь, даёт 150 МВт·ч.',
-      cost: { stone: 50, steel: 20 }, time: 8, jobs: 80, power: 0, fuel: { coal: 5 }, gen: 150
+      cost: { stone: 50, steel: 20 }, time: 8, jobs: 80, power: 0, fuel: { coal: 4 }, gen: 150, tech: 'electricity'
     },
     factory: {
       key: 'factory', name: 'Завод', icon: '🏭',
-      desc: 'Перерабатывает сырьё. Профиль выбирается.',
-      cost: { steel: 40, stone: 30 }, time: 10, jobs: 200, power: 15, recipe: 'steel'
+      desc: 'Перерабатывает сырьё. Нужна металлургия.',
+      cost: { steel: 40, stone: 30 }, time: 10, jobs: 200, power: 15, recipe: 'steel', tech: 'metallurgy'
     },
     refinery: {
       key: 'refinery', name: 'Нефтезавод', icon: '⛽',
       desc: 'Делает дизель из нефти.',
-      cost: { steel: 45, stone: 20 }, time: 10, jobs: 150, power: 12, recipe: 'fuel'
+      cost: { steel: 45, stone: 20 }, time: 10, jobs: 150, power: 12, recipe: 'fuel', tech: 'metallurgy'
     },
     lab: {
-      key: 'lab', name: 'Лаборатория', icon: '🔬',
-      desc: 'Даёт очки исследований.',
-      cost: { steel: 40, stone: 30 }, time: 8, jobs: 120, power: 10, research: 6
+      key: 'lab', name: 'Хижина знаний', icon: '🔬',
+      desc: 'Собирает знания племени.',
+      cost: { wood: 40, stone: 25 }, time: 6, jobs: 60, power: 0, research: 10
     },
     spaceport: {
       key: 'spaceport', name: 'Космопорт', icon: '🚀',
@@ -138,9 +138,9 @@
       cost: { steel: 200, stone: 80, wood: 60 }, time: 24, jobs: 150, power: 25, tech: 'orbital'
     },
     warehouse: {
-      key: 'warehouse', name: 'Склад', icon: '📦',
+      key: 'warehouse', name: 'Амбар', icon: '📦',
       desc: 'Увеличивает лимит хранения.',
-      cost: { stone: 30 }, time: 4, jobs: 20, power: 1, storage: 5000
+      cost: { wood: 20, stone: 10 }, time: 3, jobs: 20, power: 0, storage: 4000, tech: 'trade'
     }
   };
 
@@ -155,11 +155,15 @@
 
   // ---------- Технологии ----------
   const TECHS = [
-    { key: 'orbital',  name: 'Орбитальные полёты', cost: 5500, desc: 'Открывает космопорт и спутники.' },
-    { key: 'colony',   name: 'Колонизация',        cost: 3500, desc: 'Позволяет основывать колонии на других планетах.' },
-    { key: 'industry', name: 'Промышленный рост',  cost: 6000, desc: '+25% к производству заводов.' },
-    { key: 'mining',   name: 'Глубинная добыча',   cost: 4500, desc: '+30% к добыче шахт.' },
-    { key: 'gravgen',  name: 'Гравитационные генераторы', cost: 15000, desc: 'Энергия из чёрных дыр, Кольцо 3.' }
+    { key: 'writing',    name: 'Письменность',        cost: 150,  desc: 'Позволяет вести учёт и строить хижины знаний быстрее.' },
+    { key: 'trade',      name: 'Торговля',            cost: 300,  desc: 'Открывает деньги, амбары и обмен.' },
+    { key: 'metallurgy', name: 'Металлургия',         cost: 600,  desc: 'Заводы, сталь, нефтезаводы.' },
+    { key: 'electricity',name: 'Электричество',       cost: 900, desc: 'Электростанции и энергия.' },
+    { key: 'orbital',    name: 'Орбитальные полёты',  cost: 2200, desc: 'Открывает космопорт и спутники.' },
+    { key: 'colony',     name: 'Колонизация',         cost: 1800, desc: 'Позволяет основывать колонии.' },
+    { key: 'industry',   name: 'Промышленный рост',   cost: 2000, desc: '+25% к производству заводов.' },
+    { key: 'mining',     name: 'Глубинная добыча',    cost: 1500, desc: '+30% к добыче.' },
+    { key: 'gravgen',    name: 'Гравитационные генераторы', cost: 8000, desc: 'Энергия из чёрных дыр, Кольцо 3.' }
   ];
 
   // ---------- Типы планет ----------
@@ -251,3 +255,4 @@
   if (typeof module === 'object' && module.exports) module.exports = DATA;
   else root.DATA = DATA;
 })(typeof self !== 'undefined' ? self : this);
+

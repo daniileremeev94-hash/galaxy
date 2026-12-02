@@ -72,13 +72,12 @@
     };
 
     for (const r of D.RESOURCES) state.player.res[r.key] = 0;
-    state.player.res.money = 1200;
-    state.player.res.steel = 250;
-    state.player.res.stone = 260;
-    state.player.res.wood = 240;
-    state.player.res.food = 400;
-    state.player.res.water = 400;
-    state.player.res.coal = 300;
+    state.player.res.wood = 140;
+    state.player.res.stone = 90;
+    state.player.res.food = 220;
+    state.player.res.water = 180;
+    state.player.res.money = 0;
+    state.player.res.steel = 0;
 
     return state;
   }
@@ -165,21 +164,15 @@
       const dep = { coal: 1.0, iron: 1.15, stone: 1.0, water: 1.15, wood: 0.9, copper: 0.8, oil: 0.7, aluminum: 0.7 };
       for (const k in home.deposits) if (!(k in dep)) dep[k] = home.deposits[k];
       home.deposits = dep;
-      makeColony(state, home, 0, 5000, {
-        habitat: 5, mine: 1, farm: 1, well: 1, power: 1, lab: 1, factory: 1, warehouse: 1
+      makeColony(state, home, 0, 600, {
+        habitat: 2, mine: 1, well: 1, farm: 1
       });
       state.player.homePlanet = home.id;
-      pushLog(state, 'Мир создан. Сид: ' + state.seed, 'info');
+      pushLog(state, 'Племя основало поселение. Сид: ' + state.seed, 'info');
       state.advice.push({
         day: 1,
-        text: 'Старт: у вас одна колония. Постройте лабораторию и копите исследования — «Орбитальные полёты» открывают космопорт.',
-        impact: 'Без космопорта нельзя основать колонии.',
-        type: 'advice'
-      });
-      state.advice.push({
-        day: 1,
-        text: 'Цель первых дней: к 8-му дню выйти в космос, к 11-му — основать первое поселение на другой планете.',
-        impact: 'Кто выходит в космос позже — теряет свободные планеты соседям.',
+        text: 'Племя только начинает: есть хижины, собиратели, колодец и поле. Постройте «Хижину знаний», чтобы пошли исследования.',
+        impact: 'Без знаний нельзя дойти до металлургии и космоса.',
         type: 'advice'
       });
     }
@@ -338,7 +331,9 @@
     }
 
     // налоги и потребление населения
-    rates.money = (rates.money || 0) + col.pop * CFG.TAX_PER_POP_HOUR;
+    if (hasTech(state, 'trade')) {
+      rates.money = (rates.money || 0) + col.pop * CFG.TAX_PER_POP_HOUR;
+    }
     rates.food = (rates.food || 0) - col.pop * CFG.FOOD_PER_POP_HOUR;
     rates.water = (rates.water || 0) - col.pop * CFG.WATER_PER_POP_HOUR;
 
@@ -430,7 +425,7 @@
       const hab = Math.max(0.05, (planetOf(state, col.planetId) || { hab: 1 }).hab);
       const room = housing * hab;
       if (col.happiness > 45 && foodNet > 0 && waterNet > 0) {
-        col.pop *= 1 + 0.00035 * raceOf(state).m.growth * dt;
+        col.pop *= 1 + 0.0025 * raceOf(state).m.growth * dt;
       } else if (foodNet < 0 || waterNet < 0) {
         col.pop *= 1 - 0.0009 * dt;
       }
@@ -736,21 +731,39 @@
     state.scoreHistory.push({ day, score: st.score, pop: Math.round(st.pop), cols: st.cols });
     if (state.scoreHistory.length > 400) state.scoreHistory.shift();
 
-    // советы
+    // советы: только про текущее состояние, без прогнозов на недели вперёд
     const totals = netRates(state);
     const add = (text, impact, type) => {
-      // не повторяем один и тот же совет чаще, чем раз в 5 дней
       const recent = state.advice.slice(-16);
       if (recent.some(a => a.text === text && day - a.day < 5)) return;
       state.advice.push({ day, text, impact, type: type || 'advice' });
       if (state.advice.length > 200) state.advice.shift();
     };
 
-    if (totals.food < -0.5) add('Не хватает еды: ' + fmt(totals.food) + ' т/ч. Построй фермы или сократи население.', 'Голод снижает счастье и население.');
-    if (totals.water < -0.5) add('Не хватает воды: ' + fmt(totals.water) + ' т/ч. Нужны водозаборы.', 'Нехватка воды сильнее всего бьёт по счастью.');
-    if (totals.electricity < -0.5) add('Дефицит электричества: ' + fmt(totals.electricity) + ' МВт·ч/ч. Построй электростанцию — заводы работают вполсилы.', 'Низкая эффективность всех построек.');
-    if (state.player.res.money < 0) add('Казна в минусе: ' + fmt(state.player.res.money) + '. Повышай население или сокращай расходы.', 'Невозможно платить за экспедиции.');
-    if (state.player.res.money < 200 && state.player.res.money >= 0) add('Денег мало (' + fmt(state.player.res.money) + '). Экспедиции могут остановиться.', 'Риск потерять темп расширения.');
+    if (totals.food < -0.5) add('Еды не хватает: ' + fmt(totals.food) + ' т/ч. Поля не успевают за населением.', 'Голод снижает счастье и население.');
+    if (totals.water < -0.5) add('Воды не хватает: ' + fmt(totals.water) + ' т/ч.', 'Нехватка воды сильнее всего бьёт по счастью.');
+    if (hasTech(state, 'electricity') && (totals.electricity || 0) < -0.5) add('Электричества не хватает: ' + fmt(totals.electricity) + ' МВт·ч/ч.', 'Постройки работают вполсилы.');
+    if (hasTech(state, 'trade') && state.player.res.money < 1) add('Казна пуста — торговля идёт, но доходов нет.', 'Нечем платить за экспедиции.');
+
+    // люди без дела
+    let jobs = 0, labor = 0;
+    const mine = state.byOwner.get(0) || [];
+    mine.forEach(c => {
+      jobs += totalJobs(c);
+      labor += c.pop * CFG.WORKER_SHARE;
+    });
+    if (labor > jobs * 1.6 && labor - jobs > 100) {
+      add('Люди без дела: рабочих мест ' + fmt(jobs) + ' на ' + fmt(labor) + ' трудоспособных.', 'Стройте собирателей, поля и мастерские.');
+    }
+
+    // жильё
+    mine.forEach(c => {
+      const housing = housingOf(c);
+      if (c.pop > housing * 0.95) {
+        const p = planetOf(state, c.planetId);
+        add('В поселении ' + (p ? p.name : '') + ' тесно: ' + fmt(Math.round(c.pop)) + ' человек на ' + fmt(housing) + ' мест.', 'Теснота снижает счастье и рост.');
+      }
+    });
 
     // истощение недр
     state.colonies.forEach(c => {
@@ -758,7 +771,7 @@
       const p = planetOf(state, c.planetId);
       if (!p) return;
       if (c.massLeft / p.mass < 0.2 && (c.buildings.mine || 0) > 0) {
-        add('Запасы ' + p.name + ' истощены на ' + Math.round((1 - c.massLeft / p.mass) * 100) + '%. Шахты скоро остановятся.', 'Добыча упадёт — ищи новые планеты.', 'warning');
+        add('Запасы ' + p.name + ' истощены на ' + Math.round((1 - c.massLeft / p.mass) * 100) + '%.', 'Добыча упадёт — ищи новые планеты.', 'warning');
       }
     });
 
@@ -767,11 +780,6 @@
       if (!state.player.wars[bid]) continue;
       const theirs = scoreOf(state, Number(bid));
       if (theirs > st.score) add('Война с ' + factionName(state, Number(bid)) + ': противник сильнее (' + theirs + ' против ' + st.score + ').', 'Плохая война — попробуй мир или союз.', 'war');
-    }
-
-    if (st.cols > 0) {
-      const ports = playerColonies(state).reduce((s, c) => s + (c.buildings.spaceport || 0), 0);
-      if (ports === 0 && state.player.research > 400) add('Исследования идут, но космопорта нет. Построй его — без него нет колоний.', 'Тормозит выход в космос.');
     }
 
     // автосейв-хук

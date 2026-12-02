@@ -26,7 +26,10 @@
   let state = null;
   let galaxy = null;
   let worldW = 1, worldH = 1;
-  let overview = null;
+  let overviewBase = null;
+  let overviewFar = null;
+  let overviewNear = null;
+  let minZoom = 0.3;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
   let dirty = true;
   let rafPending = false;
@@ -49,6 +52,8 @@
   let animT = 0;
   let hexStarHits = [];
   let sysPlanetHits = [];
+  let hexPanX = 0;
+  let hexPanY = 0;
   let cardPid = -1;
   let pendingRace = { env: 'land', size: 'medium' };
 
@@ -95,6 +100,7 @@
     } else {
       view.zoom = clamp(Math.min((view.w - pad) / worldW, (view.h - pad) / worldH), 0.3, 4);
     }
+    minZoom = view.zoom;          // дальше не отдаляемся: пустоты по краям не будет
     view.camX = worldW / 2;
     view.camY = worldH / 2;
     if (portrait && state && state.player.homePlanet != null) {
@@ -115,13 +121,16 @@
 
   function clampCamera() {
     const vw = view.w / view.zoom, vh = view.h / view.zoom;
-    view.camX = clamp(view.camX, -worldW * 0.1 + vw / 2, worldW * 1.1 - vw / 2);
-    view.camY = clamp(view.camY, -worldH * 0.1 + vh / 2, worldH * 1.1 - vh / 2);
+    // если карта меньше экрана — держим её по центру
+    if (worldW <= vw) view.camX = worldW / 2;
+    else view.camX = clamp(view.camX, vw / 2, worldW - vw / 2);
+    if (worldH <= vh) view.camY = worldH / 2;
+    else view.camY = clamp(view.camY, vh / 2, worldH - vh / 2);
   }
 
   function zoomAt(sx, sy, factor) {
     const z0 = view.zoom;
-    const z1 = clamp(z0 * factor, 0.3, 60);
+    const z1 = clamp(z0 * factor, minZoom, 60);
     if (z1 === z0) return;
     const wx = (sx - view.w / 2) / z0 + view.camX;
     const wy = (sy - view.h / 2) / z0 + view.camY;
@@ -140,128 +149,181 @@
   }
 
   // ---------- Обзорная картинка ----------
+  const CLASS_BRIGHT = [0.55, 0.55, 0.6, 0.58, 0.8, 0.75, 0.88, 0.92];
+  const CLASS_SIZE = [0, -0.15, 0.05, 0, 0.55, 0.4, 0.75, 0.9];
+
+  // декоративное затемнение: крупные «пылевые» волны, чтобы поле не выглядело ковром
+  function sceneFade(x, y, W, H) {
+    const nx = x / W, ny = y / H;
+    const a = Math.sin(nx * 9.1 + 1.7) * Math.sin(ny * 7.3 + 0.4);
+    const b = Math.sin(nx * 21.3 - 2.1) * Math.sin(ny * 17.7 + 1.1);
+    const c = Math.sin((nx + ny) * 13.7 + 0.9);
+    return 0.45 + 0.55 * (0.5 + 0.5 * (0.5 * a + 0.32 * b + 0.18 * c));
+  }
+
+  function hexCenterOf(i) {
+    return GEN.hexCenter(i % galaxy.cols, (i / galaxy.cols) | 0, S);
+  }
+
+  function buildDust(ctx2, W, H) {
+    // крупные облака пыли: светлые и тёмные, чтобы космос не был однородным
+    const rnd = GEN.rngFor(galaxy.seed, 'dust');
+    for (let i = 0; i < 26; i++) {
+      const x = rnd.next() * W, y = rnd.next() * H;
+      const r = 60 + rnd.next() * 220;
+      const light = rnd.next() > 0.45;
+      const g = ctx2.createRadialGradient(x, y, 0, x, y, r);
+      if (light) {
+        g.addColorStop(0, 'rgba(80,110,190,0.055)');
+        g.addColorStop(0.6, 'rgba(50,70,140,0.03)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+      } else {
+        g.addColorStop(0, 'rgba(2,3,8,0.28)');
+        g.addColorStop(0.7, 'rgba(2,3,8,0.12)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+      }
+      ctx2.fillStyle = g;
+      ctx2.beginPath(); ctx2.arc(x, y, r, 0, 6.2832); ctx2.fill();
+    }
+  }
+
   function buildOverview() {
     const W = Math.ceil(worldW), H = Math.ceil(worldH);
-    const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    const o = cv.getContext('2d');
+    const make = () => {
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      return cv;
+    };
+    const base = make();
+    const o = base.getContext('2d');
     const KIND = D.KIND;
 
     o.fillStyle = '#03040a';
     o.fillRect(0, 0, W, H);
 
+    // общее свечение диска
     const core = o.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.55);
-    core.addColorStop(0, 'rgba(70,95,160,0.16)');
-    core.addColorStop(0.5, 'rgba(35,50,95,0.08)');
+    core.addColorStop(0, 'rgba(70,95,160,0.14)');
+    core.addColorStop(0.5, 'rgba(35,50,95,0.07)');
     core.addColorStop(1, 'rgba(0,0,0,0)');
     o.fillStyle = core;
     o.fillRect(0, 0, W, H);
 
-    const center = i => GEN.hexCenter(i % galaxy.cols, (i / galaxy.cols) | 0, S);
+    buildDust(o, W, H);
 
-    // чёрные дыры
-    for (let i = 0; i < galaxy.nHex; i++) {
-      if (galaxy.kind[i] !== KIND.BLACKHOLE) continue;
-      const c = center(i);
-      const ring = galaxy.bhRing[i];
-      if (ring === 0) {
-        o.fillStyle = '#000';
-        o.beginPath(); o.arc(c.x, c.y, 7, 0, 6.2832); o.fill();
-        o.strokeStyle = 'rgba(255,150,70,0.85)';
-        o.lineWidth = 1.4;
-        o.beginPath(); o.arc(c.x, c.y, 8, 0, 6.2832); o.stroke();
-      } else if (ring <= 2) {
-        o.fillStyle = 'rgba(25,8,45,0.55)';
-        o.beginPath(); o.arc(c.x, c.y, 6, 0, 6.2832); o.fill();
-      } else {
-        o.fillStyle = 'rgba(45,25,90,0.30)';
-        o.beginPath(); o.arc(c.x, c.y, 6.5, 0, 6.2832); o.fill();
-      }
-    }
+    o.globalCompositeOperation = 'lighter';
 
     // туманности
-    o.globalCompositeOperation = 'lighter';
     for (let i = 0; i < galaxy.nHex; i++) {
       if (galaxy.kind[i] !== KIND.NEBULA) continue;
-      const c = center(i);
-      const a = 0.10 + (galaxy.nebulaDensity[i] / 255) * 0.24;
+      const c = hexCenterOf(i);
+      const a = 0.12 + (galaxy.nebulaDensity[i] / 255) * 0.28;
       const haze = o.createRadialGradient(c.x, c.y, 0, c.x, c.y, 26);
-      haze.addColorStop(0, 'rgba(120,85,225,' + (a * 0.55) + ')');
-      haze.addColorStop(0.6, 'rgba(90,60,190,' + (a * 0.22) + ')');
+      haze.addColorStop(0, 'rgba(125,90,230,' + (a * 0.6) + ')');
+      haze.addColorStop(0.55, 'rgba(95,65,195,' + (a * 0.25) + ')');
       haze.addColorStop(1, 'rgba(60,35,140,0)');
       o.fillStyle = haze;
       o.beginPath(); o.arc(c.x, c.y, 26, 0, 6.2832); o.fill();
     }
 
-    // звёзды на отдельном слое с размытием
-    const layer = document.createElement('canvas');
-    layer.width = W; layer.height = H;
-    const L = layer.getContext('2d');
-    L.globalCompositeOperation = 'lighter';
-
-    const bright = [0.55, 0.55, 0.6, 0.58, 0.8, 0.75, 0.88, 0.92];
-    const sizeK = [0, -0.15, 0.05, 0, 0.55, 0.4, 0.75, 0.9];
-    const colors = D.STAR_CLASSES.map(c => hexToRgb(c.color));
-
-    for (let i = 0; i < galaxy.nHex; i++) {
-      if (galaxy.kind[i] !== KIND.STAR) continue;
-      const n = galaxy.hexStars[i];
-      if (!n) continue;
-      const c = center(i);
-      const s0 = galaxy.starStart[i];
-      let best = 0;
-      for (let k = 0; k < n; k++) {
-        const cl = galaxy.starClass[s0 + k];
-        if (bright[cl] + sizeK[cl] * 0.1 > bright[best] + sizeK[best] * 0.1) best = cl;
-      }
-      const h = (Math.imul(i + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
-      const r1 = ((h ^ (h >>> 15)) >>> 0) / 4294967296;
-      const r2 = (Math.imul(h, 2246822519) >>> 0) / 4294967296;
-      const r3 = (Math.imul(h, 3266489917) >>> 0) / 4294967296;
-      const jx = c.x + (r2 - 0.5) * S * 1.1;
-      const jy = c.y + (r3 - 0.5) * S * 1.1;
-      const mag = 0.25 + 0.75 * r1;
-      const alpha = Math.min(1, bright[best] * (0.45 + 0.6 * mag));
-      const rad = 0.8 + 1.25 * mag + sizeK[best] * 0.8;
-      L.fillStyle = rgba(colors[best], alpha * 0.9);
-      L.beginPath(); L.arc(jx, jy, rad, 0, 6.2832); L.fill();
-      if (mag > 0.45) {
-        L.fillStyle = rgba(colors[best], alpha * 0.12);
-        L.beginPath(); L.arc(jx, jy, rad * 3.4, 0, 6.2832); L.fill();
-      }
-    }
-
-    o.filter = 'blur(1px)';
-    o.globalAlpha = 0.85;
-    o.drawImage(layer, 0, 0);
-    o.filter = 'none';
-    o.globalAlpha = 0.5;
-    o.drawImage(layer, 0, 0);
-    o.globalAlpha = 1;
-
-    // метеориты
+    // метеоритные поля: кучки астероидов
     for (let i = 0; i < galaxy.nHex; i++) {
       if (galaxy.kind[i] !== KIND.METEOR) continue;
-      const c = center(i);
-      o.fillStyle = 'rgba(200,155,110,0.3)';
-      o.beginPath(); o.arc(c.x, c.y, 2.1, 0, 6.2832); o.fill();
+      const c = hexCenterOf(i);
+      const h = (Math.imul(i + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
+      for (let k = 0; k < 5; k++) {
+        const a1 = ((h >>> (k * 3)) & 255) / 255 * 6.2832;
+        const r1 = 1.5 + ((h >>> (k * 5 + 2)) & 63) / 63 * 4;
+        o.fillStyle = 'rgba(200,165,125,0.42)';
+        o.beginPath();
+        o.arc(c.x + Math.cos(a1) * r1, c.y + Math.sin(a1) * r1, 0.7 + (k % 2) * 0.5, 0, 6.2832);
+        o.fill();
+      }
     }
     o.globalCompositeOperation = 'source-over';
+
+    // чёрные дыры (рисуем только ядра)
+    for (let i = 0; i < galaxy.nHex; i++) {
+      if (galaxy.kind[i] !== KIND.BLACKHOLE || galaxy.bhRing[i] !== 0) continue;
+      const c = hexCenterOf(i);
+      const halo = o.createRadialGradient(c.x, c.y, 2, c.x, c.y, 16);
+      halo.addColorStop(0, 'rgba(150,90,255,0.30)');
+      halo.addColorStop(0.5, 'rgba(110,60,220,0.14)');
+      halo.addColorStop(1, 'rgba(80,40,180,0)');
+      o.fillStyle = halo;
+      o.beginPath(); o.arc(c.x, c.y, 16, 0, 6.2832); o.fill();
+      o.fillStyle = '#000000';
+      o.beginPath(); o.arc(c.x, c.y, 3.2, 0, 6.2832); o.fill();
+      o.strokeStyle = 'rgba(255,155,70,0.9)';
+      o.lineWidth = 1.4;
+      o.beginPath(); o.arc(c.x, c.y, 4.2, 0, 6.2832); o.stroke();
+    }
 
     // виньетка
     o.save();
     o.translate(W / 2, H / 2);
     o.scale(1, H / W);
-    const vg = o.createRadialGradient(0, 0, W * 0.2, 0, 0, W * 0.58);
+    const vg = o.createRadialGradient(0, 0, W * 0.2, 0, 0, W * 0.6);
     vg.addColorStop(0, 'rgba(3,4,10,0)');
-    vg.addColorStop(0.62, 'rgba(3,4,10,0.22)');
-    vg.addColorStop(0.85, 'rgba(2,3,8,0.62)');
-    vg.addColorStop(1, 'rgba(2,3,8,0.94)');
+    vg.addColorStop(0.62, 'rgba(3,4,10,0.20)');
+    vg.addColorStop(0.85, 'rgba(2,3,8,0.58)');
+    vg.addColorStop(1, 'rgba(2,3,8,0.92)');
     o.fillStyle = vg;
     o.fillRect(-W, -W, W * 2, W * 2);
     o.restore();
 
-    overview = cv;
+    // ---- звёзды: два слоя, ближний и дальний ----
+    const near = make();
+    const nctx = near.getContext('2d');
+    nctx.globalCompositeOperation = 'lighter';
+
+    const far = make();
+    const fctx = far.getContext('2d');
+    fctx.globalCompositeOperation = 'lighter';
+    fctx.fillStyle = 'rgba(240,248,255,0.85)';
+
+    for (let i = 0; i < galaxy.nHex; i++) {
+      if (galaxy.kind[i] !== KIND.STAR) continue;
+      const n = galaxy.hexStars[i];
+      if (!n) continue;
+      const c = hexCenterOf(i);
+      const s0 = galaxy.starStart[i];
+      const fade = sceneFade(c.x, c.y, W, H);
+      const pos = STAR_POS[n] || STAR_POS[4];
+
+      for (let k = 0; k < n; k++) {
+        const cls = galaxy.starClass[s0 + k];
+        const h = (Math.imul(i * 7 + k + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
+        const jx = c.x + pos[k][0] * S + (((h >>> 3) & 63) / 63 - 0.5) * 1.6;
+        const jy = c.y + pos[k][1] * S + (((h >>> 9) & 63) / 63 - 0.5) * 1.6;
+
+        const bright = Math.min(1, CLASS_BRIGHT[cls] * fade * 1.15);
+        const col = hexToRgb(D.STAR_CLASSES[cls].color);
+
+        // ближний слой: цветные кресты
+        const lv = 3.2 + CLASS_SIZE[cls] * 2.2 + (bright > 0.75 ? 1.2 : 0);
+        const lh = lv * 0.55;
+        nctx.fillStyle = rgba(col, 0.55 + bright * 0.35);
+        nctx.fillRect(jx, jy - lv, 1, lv * 2 + 1);
+        nctx.fillRect(jx - lh, jy, lh * 2 + 1, 1);
+        nctx.beginPath(); nctx.arc(jx, jy, 1.15 + CLASS_SIZE[cls] * 0.5, 0, 6.2832); nctx.fill();
+        if (bright > 0.8) {
+          nctx.fillStyle = rgba(col, 0.10);
+          nctx.beginPath(); nctx.arc(jx, jy, 4.5, 0, 6.2832); nctx.fill();
+        }
+
+        // дальний слой: белые точки с еле заметными лучиками
+        const fa = 0.28 + bright * 0.55;
+        fctx.globalAlpha = fa;
+        fctx.fillRect(Math.round(jx), Math.round(jy) - 1, 1, 3);
+        fctx.fillRect(Math.round(jx) - 1, Math.round(jy), 3, 1);
+        fctx.globalAlpha = 1;
+      }
+    }
+
+    overviewBase = base;
+    overviewNear = near;
+    overviewFar = far;
   }
 
   // ---------- Гекс планеты ----------
@@ -310,7 +372,20 @@
 
   function drawOverview() {
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(overview, 0, 0, worldW, worldH);
+    const z = view.zoom;
+    ctx.drawImage(overviewBase, 0, 0, worldW, worldH);
+    if (z <= 0.95) {
+      ctx.drawImage(overviewFar, 0, 0, worldW, worldH);
+    } else if (z >= 1.2) {
+      ctx.drawImage(overviewNear, 0, 0, worldW, worldH);
+    } else {
+      const k = (z - 0.95) / 0.25;
+      ctx.globalAlpha = 1 - k;
+      ctx.drawImage(overviewFar, 0, 0, worldW, worldH);
+      ctx.globalAlpha = k;
+      ctx.drawImage(overviewNear, 0, 0, worldW, worldH);
+      ctx.globalAlpha = 1;
+    }
   }
 
   function drawDetail() {
@@ -397,6 +472,20 @@
           ctx.fillStyle = D.STAR_CLASSES[cl].color;
           ctx.beginPath(); ctx.arc(px, py, rBase, 0, 6.2832); ctx.fill();
         }
+
+        // лучи: вертикальные длиннее, горизонтальные короче
+        ctx.globalCompositeOperation = 'lighter';
+        for (let kk = 0; kk < cnt; kk++) {
+          const cl = galaxy.starClass[s0 + kk];
+          const px = cx + pos[kk][0] * S, py = cy + pos[kk][1] * S;
+          const col = hexToRgb(D.STAR_CLASSES[cl].color);
+          ctx.strokeStyle = rgba(col, 0.5);
+          ctx.lineWidth = 0.3;
+          ctx.beginPath(); ctx.moveTo(px, py - rBase * 3.4); ctx.lineTo(px, py + rBase * 3.4); ctx.stroke();
+          ctx.strokeStyle = rgba(col, 0.34);
+          ctx.beginPath(); ctx.moveTo(px - rBase * 1.7, py); ctx.lineTo(px + rBase * 1.7, py); ctx.stroke();
+        }
+        ctx.globalCompositeOperation = 'source-over';
       }
     }
 
@@ -499,7 +588,7 @@
   }
 
   function drawHexView() {
-    const cx = view.w / 2, cy = view.h / 2 + 10;
+    const cx = view.w / 2 + hexPanX, cy = view.h / 2 + 10 + hexPanY;
     const R = Math.min(view.w, view.h) * 0.42 / (HEX_VIEW_RINGS * 1.5 + 0.5);
     hexStarHits = [];
 
@@ -529,10 +618,13 @@
         ctx.closePath();
 
         let fill = '#091120';
-        if (kind === D.KIND.NEBULA) fill = 'rgba(120,85,225,' + (0.10 + (galaxy.nebulaDensity[hexIdx] / 255) * 0.18) + ')';
-        else if (kind === D.KIND.METEOR) fill = '#141110';
-        else if (isHole) fill = dist <= 2 ? 'rgba(20,7,36,0.95)' : 'rgba(45,26,90,0.45)';
-        else fill = dist % 2 ? '#081020' : '#0a1526';
+        if (kind === D.KIND.NEBULA) fill = 'rgba(60,35,120,0.35)';
+        else if (kind === D.KIND.METEOR) fill = '#12100d';
+        else if (isHole) {
+          fill = dist === 1 ? 'rgba(6,2,12,0.98)'
+            : dist === 2 ? 'rgba(22,11,44,0.85)'
+              : 'rgba(8,10,20,0.55)';
+        } else fill = dist % 2 ? '#081020' : '#0a1526';
 
         ctx.fillStyle = fill;
         ctx.fill();
@@ -543,37 +635,80 @@
     }
 
     if (isHole) {
-      // аккреционные кольца
-      for (let k = 3; k >= 1; k--) {
-        ctx.strokeStyle = 'rgba(255,150,70,' + (0.10 + k * 0.06) + ')';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R * (1.2 + k * 0.9), 0, 6.2832);
-        ctx.stroke();
+      // внешняя орбитальная зона (кольцо 3): пустота, сюда можно ставить станции
+      ctx.setLineDash([4, 7]);
+      ctx.strokeStyle = 'rgba(120,200,255,0.20)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 4.55, 0, 6.2832); ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (let k = 0; k < 6; k++) {
+        const a = k * Math.PI / 3 + 0.3;
+        const sx = cx + Math.cos(a) * R * 4.55, sy = cy + Math.sin(a) * R * 4.55;
+        ctx.strokeStyle = 'rgba(96,210,255,0.5)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sx - 3, sy - 3, 6, 6);
       }
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.6);
-      g.addColorStop(0, '#000');
-      g.addColorStop(0.6, '#1a0830');
-      g.addColorStop(1, 'rgba(60,30,110,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(cx, cy, R * 1.6, 0, 6.2832); ctx.fill();
+
+      // аккреционный диск
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.35);
+      ctx.scale(1, 0.3);
+      const disc = ctx.createRadialGradient(0, 0, R * 0.8, 0, 0, R * 3.4);
+      disc.addColorStop(0, 'rgba(255,200,120,0.95)');
+      disc.addColorStop(0.35, 'rgba(255,120,60,0.55)');
+      disc.addColorStop(1, 'rgba(120,40,160,0)');
+      ctx.fillStyle = disc;
+      ctx.beginPath(); ctx.arc(0, 0, R * 3.4, 0, 6.2832); ctx.fill();
+      ctx.restore();
+
+      // тень и фотонное кольцо
       ctx.fillStyle = '#000';
-      ctx.beginPath(); ctx.arc(cx, cy, R * 0.7, 0, 6.2832); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,150,60,0.9)';
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(cx, cy, R * 0.78, 0, 6.2832); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.95, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,220,170,0.95)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 1.05, 0, 6.2832); ctx.stroke();
+      ctx.strokeStyle = 'rgba(180,120,255,0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 1.35, 0, 6.2832); ctx.stroke();
       return;
     }
 
-    if (kind === D.KIND.NEBULA || kind === D.KIND.METEOR) {
-      // пыль
+    if (kind === D.KIND.NEBULA) {
       const seed = hexIdx * 7919;
-      for (let i = 0; i < 70; i++) {
-        const a = (seed + i * 2.399) % 6.2832;
-        const rr = R * 0.4 + ((seed + i * 13) % 100) / 100 * R * 7.5;
+      for (let i = 0; i < 9; i++) {
+        const a = (seed + i * 2.1) % 6.2832;
+        const rr = R * (0.6 + ((seed + i * 17) % 100) / 100 * 3.4);
+        const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr * 0.9;
+        const rad = R * (0.9 + ((seed + i * 7) % 100) / 100 * 0.9);
+        const g2 = ctx.createRadialGradient(x, y, 0, x, y, rad);
+        g2.addColorStop(0, 'rgba(175,135,255,0.22)');
+        g2.addColorStop(0.6, 'rgba(110,80,220,0.10)');
+        g2.addColorStop(1, 'rgba(70,45,160,0)');
+        ctx.fillStyle = g2;
+        ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.2832); ctx.fill();
+      }
+      return;
+    }
+
+    if (kind === D.KIND.METEOR) {
+      const seed = hexIdx * 3571;
+      for (let i = 0; i < 14; i++) {
+        const a = (seed + i * 1.7) % 6.2832;
+        const rr = R * 0.5 + ((seed + i * 23) % 100) / 100 * R * 3.6;
         const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr * 0.85;
-        ctx.fillStyle = kind === D.KIND.NEBULA ? 'rgba(180,150,255,0.25)' : 'rgba(200,175,140,0.35)';
-        ctx.beginPath(); ctx.arc(x, y, kind === D.KIND.NEBULA ? 1.2 : 0.9, 0, 6.2832); ctx.fill();
+        const s = 2 + ((seed + i * 11) % 5);
+        ctx.fillStyle = i % 3 ? 'rgba(185,165,140,0.8)' : 'rgba(140,120,100,0.75)';
+        ctx.beginPath();
+        ctx.moveTo(x - s, y);
+        ctx.lineTo(x - s * 0.4, y - s * 0.8);
+        ctx.lineTo(x + s * 0.6, y - s * 0.5);
+        ctx.lineTo(x + s, y + s * 0.2);
+        ctx.lineTo(x + s * 0.2, y + s * 0.8);
+        ctx.lineTo(x - s * 0.7, y + s * 0.5);
+        ctx.closePath();
+        ctx.fill();
       }
       return;
     }
@@ -600,6 +735,16 @@
 
       ctx.fillStyle = star.color;
       ctx.beginPath(); ctx.arc(p.x, p.y, sr, 0, 6.2832); ctx.fill();
+
+      // лучи
+      const sc = hexToRgb(star.color);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = rgba(sc, 0.5);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y - sr * 3.2); ctx.lineTo(p.x, p.y + sr * 3.2); ctx.stroke();
+      ctx.strokeStyle = rgba(sc, 0.32);
+      ctx.beginPath(); ctx.moveTo(p.x - sr * 1.8, p.y); ctx.lineTo(p.x + sr * 1.8, p.y); ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
 
       // планеты на орбитах (декоративно)
       const n = star.planets.length;
@@ -731,6 +876,8 @@
     viewMode = 'hex';
     hexViewIdx = hexIdx;
     sysStarIdx = -1;
+    hexPanX = 0;
+    hexPanY = 0;
     closePanel();
     setViewBar();
     requestRender();
@@ -857,8 +1004,8 @@
       '<button class="race-btn" data-size="' + s.key + '"><b>' + s.name + '</b>' +
       '<span>' + s.size + '</span><span class="small">' + s.plus + '</span></button>').join('');
     $('racePick').innerHTML = '<div class="race-block">' +
-      '<h3>Среда обитания</h3><div class="race-grid">' + envs + '</div>' +
-      '<h3>Размер</h3><div class="race-grid">' + sizes + '</div>' +
+      '<h3>' + I18N.t('env') + '</h3><div class="race-grid">' + envs + '</div>' +
+      '<h3>' + I18N.t('size') + '</h3><div class="race-grid">' + sizes + '</div>' +
       '<div id="raceSummary"></div></div>';
     $('racePick').onclick = e => {
       const b = e.target.closest('[data-env],[data-size]');
@@ -910,20 +1057,30 @@
 
     const net = GM.netRates(state);
     const res = state.player.res;
-    const items = [
-      ['money', '💰', false], ['food', '🍖', true], ['water', '💧', true],
-      ['electricity', '⚡', true], ['steel', '🔩', true]
-    ];
-    wallet.innerHTML = items.map(([key, icon, showRate]) => {
+    // показываем только то, что реально есть или производится
+    const priority = ['food', 'water', 'wood', 'stone', 'money', 'steel', 'coal', 'electricity', 'iron', 'oil', 'copper'];
+    const items = [];
+    for (const key of priority) {
+      const def = D.RES_BY_KEY[key];
+      const v = res[key] || 0;
+      const rate = net[key] || 0;
+      const always = key === 'food' || key === 'water';
+      if (!def) continue;
+      if (!always && v < 0.5 && Math.abs(rate) < 0.01) continue;
+      items.push([key, def.icon, true]);
+    }
+    let researchChip = '';
+    if (state.player.research > 0.5) {
+      researchChip = '<span class="chip">🔬 ' + fmt(state.player.research) + ' <span class="rate">очк.</span></span>';
+    }
+    wallet.innerHTML = items.slice(0, 7).map(([key, icon]) => {
       const v = res[key] || 0;
       let html = '<span class="chip" data-key="' + key + '">' + icon + ' ' + fmt(v);
-      if (showRate) {
-        const rate = net[key] || 0;
-        const cls = rate >= 0 ? 'pos' : 'neg';
-        html += ' <span class="rate ' + cls + '">' + (rate >= 0 ? '+' : '') + fmt(rate) + '/ч</span>';
-      }
+      const rate = net[key] || 0;
+      const cls = rate >= 0 ? 'pos' : 'neg';
+      html += ' <span class="rate ' + cls + '">' + (rate >= 0 ? '+' : '') + fmt(rate) + '/ч</span>';
       return html + '</span>';
-    }).join('');
+    }).join('') + researchChip;
 
     const unread = state.advice.length - seenAdvice;
     if (unread > 0) {
@@ -1318,6 +1475,22 @@
     openModal(html);
   }
 
+  function showRace() {
+    if (!state) return;
+    const r = GM.raceOf(state);
+    const techs = Object.keys(state.player.techs).filter(k => state.player.techs[k]).length;
+    const culture = techs < 2 ? 'Первобытная' : techs < 4 ? 'Племенная' : techs < 6 ? 'Ранняя цивилизация' : techs < 8 ? 'Индустриальная' : 'Космическая';
+    openModal('<h2>' + r.env.icon + ' ' + r.env.name + '</h2>' +
+      '<div class="sub">' + r.size.name + ' · ' + r.size.size + '</div>' +
+      '<div class="block">' +
+      '<div class="kv"><span class="muted">Среда</span><b>' + r.env.desc + '</b></div>' +
+      '<div class="kv"><span class="muted">Культура</span><b>' + culture + '</b></div>' +
+      '<div class="kv"><span class="muted">Технологий</span><b>' + techs + '</b></div>' +
+      '</div>' +
+      '<h3>Бонусы среды</h3><p class="small">' + r.env.plus + '<br><span class="muted">' + r.env.minus + '</span></p>' +
+      '<h3>Бонусы размера</h3><p class="small">' + r.size.plus + '<br><span class="muted">' + r.size.minus + '</span></p>');
+  }
+
   function showHow() {
     openModal('<h2>Как играть</h2>' +
       '<p class="small">Выберите гекс на карте — откроется список звёзд и планет. Свободную планету можно заселить (нужны технология «Колонизация» и космопорт). Планеты других фракций — только по договорённости или силой.</p>' +
@@ -1450,9 +1623,10 @@
 
   function toMenu() {
     closePanel();
+    setViewBar();
     $('menu').classList.remove('hidden');
-    $('menuContinue').disabled = !hasSave();
     $('menuSeed').textContent = state ? 'сид ' + state.seed : '';
+    $('menuSeed').style.display = state ? '' : 'none';
   }
 
   function newGameFlow(seed) {
@@ -1499,20 +1673,26 @@
   }
 
   // ---------- Меню ----------
-  $('menuContinue').onclick = () => {
+  $('menuPlay').onclick = () => {
     const s = loadGame();
-    if (!s) { toast('Сохранение не найдено'); return; }
-    userMovedMap = true;
-    beginWorld(s);
+    if (s) {
+      userMovedMap = true;
+      beginWorld(s);
+    } else {
+      $('menu').classList.add('hidden');
+      showNewGame();
+    }
   };
 
-  $('menuNew').onclick = () => {
-    $('seedInput').value = Math.random().toString(36).slice(2, 10);
+  $('menuSolo').onclick = () => {
     $('menu').classList.add('hidden');
     showNewGame();
   };
 
   $('menuHow').onclick = showHow;
+
+  I18N.renderButtons($('langs'));
+  I18N.apply();
 
   function showNewGame() {
     $('startChoices').innerHTML = '';
@@ -1539,7 +1719,8 @@
       btn.className = 'big';
       btn.style.width = '100%';
       btn.style.marginTop = '10px';
-      btn.textContent = 'Сгенерировать мир';
+      btn.textContent = I18N.t('generate');
+      btn.dataset.i18n = 'generate';
       $('newGame').querySelector('.modal-inner').appendChild(btn);
       btn.onclick = () => {
         const seed = seedInput.value.trim() || Math.random().toString(36).slice(2, 10);
@@ -1551,6 +1732,25 @@
 
   // ---------- HUD кнопки ----------
   $('btnResources').onclick = () => state && showResources();
+  $('btnPlanet').onclick = () => {
+    if (!state || state.player.homePlanet == null) return;
+    const p = GM.planetOf(state, state.player.homePlanet);
+    if (!p) return;
+    const hex = GM.starHexIndex(galaxy, p.starIdx);
+    viewMode = 'global';
+    hexViewIdx = -1;
+    sysStarIdx = -1;
+    setViewBar();
+    if (hex >= 0) {
+      const c = GEN.hexCenter(hex % galaxy.cols, (hex / galaxy.cols) | 0, S);
+      view.camX = c.x; view.camY = c.y;
+      if (view.zoom < 3) view.zoom = 6;
+      clampCamera();
+    }
+    requestRender();
+    openColony(state.player.homePlanet);
+  };
+  $('btnRace').onclick = () => state && showRace();
   $('btnHome').onclick = () => {
     if (!state || state.player.homePlanet == null) return;
     const p = GM.planetOf(state, state.player.homePlanet);
@@ -1593,7 +1793,12 @@
     pointers.set(e.pointerId, localPos(e));
     if (pointers.size === 1) {
       const p = localPos(e);
-      pointerDown = { x: p.x, y: p.y, camX: view.camX, camY: view.camY, moved: false };
+      pointerDown = {
+        x: p.x, y: p.y,
+        camX: view.camX, camY: view.camY,
+        hexPanX: hexPanX, hexPanY: hexPanY,
+        moved: false
+      };
       canvas.classList.add('dragging');
     } else if (pointers.size === 2) {
       const pts = Array.from(pointers.values());
@@ -1622,19 +1827,27 @@
     }
 
     if (!pointerDown) return;
-    if (viewMode !== 'global') return;
     const p = localPos(e);
     const dx = p.x - pointerDown.x, dy = p.y - pointerDown.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) {
       pointerDown.moved = true;
-      userMovedMap = true;
+      if (viewMode === 'global') userMovedMap = true;
     }
-    if (pointerDown.moved) {
-      view.camX = pointerDown.camX - dx / view.zoom;
-      view.camY = pointerDown.camY - dy / view.zoom;
-      clampCamera();
+    if (!pointerDown.moved) return;
+
+    if (viewMode === 'hex') {
+      const lim = Math.min(view.w, view.h) * 0.35;
+      hexPanX = clamp(pointerDown.hexPanX + dx, -lim, lim);
+      hexPanY = clamp(pointerDown.hexPanY + dy, -lim, lim);
       requestRender();
+      return;
     }
+    if (viewMode !== 'global') return;
+
+    view.camX = pointerDown.camX - dx / view.zoom;
+    view.camY = pointerDown.camY - dy / view.zoom;
+    clampCamera();
+    requestRender();
   });
 
   canvas.addEventListener('pointerup', e => {
@@ -1748,7 +1961,6 @@
   // ---------- Старт ----------
   resize();
   fit();
-  $('menuContinue').disabled = !hasSave();
   $('menuSeed').textContent = '';
   requestAnimationFrame(loop);
 
@@ -1833,5 +2045,9 @@
     updateHud();
   }
 
-  window.__game = { get state() { return state; }, beginWorld, openHex, openColony };
+  window.__game = {
+    get state() { return state; },
+    beginWorld, openHex, openColony, openHexView, openSystem, openPlanetCard,
+    render: () => { render(); }
+  };
 })();

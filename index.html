@@ -25,10 +25,10 @@
 
     <div class="hud-right">
       <button class="btn icon" id="btnHome" title="Домой">🏠</button>
-      <button class="btn icon" id="btnResources" title="Ресурсы">📦</button>
-      <button class="btn icon" id="btnScience" title="Наука">🔬</button>
-      <button class="btn icon" id="btnAdvisor" title="Советник">🧭<span class="badge" id="adviceBadge">0</span></button>
-      <button class="btn icon" id="btnMenu" title="Меню">☰</button>
+      <button class="btn icon" id="btnResources" data-i18n-title="resources" title="Ресурсы">📦</button>
+      <button class="btn icon" id="btnScience" data-i18n-title="science" title="Наука">🔬</button>
+      <button class="btn icon" id="btnAdvisor" data-i18n-title="advisor" title="Советник">🧭<span class="badge" id="adviceBadge">0</span></button>
+      <button class="btn icon" id="btnMenu" data-i18n-title="menu" title="Меню">☰</button>
     </div>
   </header>
 
@@ -41,6 +41,11 @@
       <button class="btn" id="viewManage">Управление</button>
     </div>
     <div id="sysCaption" class="syscap hidden"></div>
+
+    <div id="bottomBar" class="bottom-bar">
+      <button class="btn icon" id="btnPlanet" data-i18n-title="planet" title="Родная планета">🪐</button>
+      <button class="btn icon" id="btnRace" data-i18n-title="race" title="Раса">👤</button>
+    </div>
 
     <aside id="side" class="panel">
       <button class="close" id="sideClose" title="Закрыть">✕</button>
@@ -57,22 +62,23 @@
   <div class="menu-stars"></div>
   <div class="menu-inner">
     <div class="menu-title">ГАЛАКТИКА <span>14400</span></div>
-    <div class="menu-sub">космическая стратегия в реальном времени · сезон 100 дней</div>
+    <div class="menu-sub" data-i18n="menuSub">космическая стратегия в реальном времени · сезон 100 дней</div>
     <div class="menu-buttons">
-      <button class="big" id="menuContinue">Продолжить</button>
-      <button class="big" id="menuNew">Новая игра</button>
-      <button class="big ghost" id="menuHow">Как играть</button>
+      <button class="big" id="menuPlay"><span data-i18n="play">Играть</span><span class="big-sub" data-i18n="days">100 дней</span></button>
+      <button class="big ghost" id="menuSolo" data-i18n="solo">Одиночный мир</button>
+      <button class="big ghost" id="menuHow" data-i18n="how">Как играть</button>
     </div>
-    <div class="menu-foot">v0.1 · прототип · <span id="menuSeed"></span></div>
+    <div class="langs" id="langs"></div>
+    <div class="menu-foot">v0.2 · прототип · <span id="menuSeed"></span></div>
   </div>
 </div>
 
 <!-- Новая игра -->
 <div id="newGame" class="modal hidden">
   <div class="modal-inner">
-    <h2>Новая игра</h2>
+    <h2 data-i18n="newgame">Новая игра</h2>
     <div class="field">
-      <label for="seedInput">Сид мира</label>
+      <label for="seedInput" data-i18n="seed">Сид мира</label>
       <div class="row">
         <input id="seedInput" spellcheck="false" autocomplete="off">
         <button class="btn" id="seedRandom">🎲</button>
@@ -104,6 +110,7 @@
 
 <script src="js/data.js"></script>
 <script src="js/gen.js"></script>
+<script src="js/i18n.js"></script>
 <script src="js/game.js"></script>
 <script src="js/ui.js"></script>
 </body>
