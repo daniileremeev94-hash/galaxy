@@ -260,9 +260,15 @@
   const HAB_TEMP_MIN = 100;
   const HAB_TEMP_MAX = 200;
 
+  function atmosphereOf(planet) {
+    if (!planet || planet.atmo == null) return D.ATMOSPHERES[0];
+    return D.ATMOSPHERES[planet.atmo] || D.ATMOSPHERES[0];
+  }
+
   function habitableForRace(race, planet) {
     if (!planet) return false;
     if (planet.temperature < HAB_TEMP_MIN || planet.temperature > HAB_TEMP_MAX) return false;
+    if (!atmosphereOf(planet).ok) return false;
     const env = (race && race.env) || 'land';
     const size = (race && race.size) || 'medium';
     if (planet.typeKey === 'continental') return true;           // материки — для всех
@@ -277,6 +283,8 @@
     if (planet.temperature < HAB_TEMP_MIN || planet.temperature > HAB_TEMP_MAX) {
       return 'Температура ' + planet.temperature + ' °C — нужна ' + HAB_TEMP_MIN + '…' + HAB_TEMP_MAX + ' °C';
     }
+    const atmo = atmosphereOf(planet);
+    if (!atmo.ok) return 'Нет пригодной атмосферы (' + atmo.name + ')';
     const env = (race && race.env) || 'land';
     const size = (race && race.size) || 'medium';
     if (planet.typeKey === 'desert') {
@@ -901,7 +909,7 @@
     playerColonies, scoreOf, playerStats, netRates, incomeRates,
     planetOf, starHexIndex, housingOf, totalJobs, storageCap,
     hasTech, fmt, pushLog, clamp, raceOf, colonizeFactor,
-    habitableForRace, habitabilityWhy
+    habitableForRace, habitabilityWhy, atmosphereOf
   };
 
   if (typeof module === 'object' && module.exports) module.exports = API;

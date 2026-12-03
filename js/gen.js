@@ -9,6 +9,8 @@
   const D = (typeof module === 'object' && module.exports) ? require('./data.js') : root.DATA;
   const CFG = D.CONFIG;
   const SQRT3 = Math.sqrt(3);
+  const ATMO_INDEX = {};
+  D.ATMOSPHERES.forEach((a, i) => { ATMO_INDEX[a.key] = i; });
 
   // ---------- Имена ----------
   const NAME_A = ['Аль', 'Бел', 'Вег', 'Гал', 'Дор', 'Зен', 'Кас', 'Лир', 'Нор', 'Ор',
@@ -184,6 +186,8 @@
         const size = 1 + Math.floor(rnd.next() * maxSize);   // 1..maxSize
         const cells = [start];
         kind[start] = kindValue;
+        if (kindValue === D.KIND.NEBULA) nebulaDensity[start] = 90 + rnd.int(120);
+        else meteorDensity[start] = 100 + rnd.int(140);
         left--;
 
         while (cells.length < size && left > 0) {
@@ -351,6 +355,32 @@
         : sName + ' ' + (ROMAN[index] || (index + 1));
       const suffix = '';
 
+      // атмосфера: для жизни нужен пригодный состав газов
+      const rndA = rngFor(seed, 'atmo', starIdx, index, isDwarf ? 'd' : 'p');
+      const atmoRoll = rndA.next();
+      let atmo = ATMO_INDEX.none;
+      if (isDwarf) {
+        atmo = ATMO_INDEX.none;
+      } else if (tkey === 'gasGiant') {
+        atmo = atmoRoll < 0.7 ? ATMO_INDEX.hydrogen : ATMO_INDEX.methane;
+      } else if (tkey === 'solidGiant') {
+        atmo = atmoRoll < 0.6 ? ATMO_INDEX.thin : ATMO_INDEX.none;
+      } else if (tkey === 'metal') {
+        atmo = atmoRoll < 0.5 ? ATMO_INDEX.thin : atmoRoll < 0.8 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
+      } else if (tkey === 'desert') {
+        atmo = atmoRoll < 0.35 ? ATMO_INDEX.breathable
+          : atmoRoll < 0.6 ? ATMO_INDEX.thin
+            : atmoRoll < 0.8 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
+      } else if (tkey === 'ocean') {
+        atmo = atmoRoll < 0.55 ? ATMO_INDEX.breathable
+          : atmoRoll < 0.7 ? ATMO_INDEX.thin
+            : atmoRoll < 0.9 ? ATMO_INDEX.toxic : ATMO_INDEX.methane;
+      } else {
+        atmo = atmoRoll < 0.6 ? ATMO_INDEX.breathable
+          : atmoRoll < 0.78 ? ATMO_INDEX.thin
+            : atmoRoll < 0.92 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
+      }
+
       const planet = {
         id, starIdx, index, isDwarf,
         typeCode, typeKey: ptype.key, typeName: ptype.name,
@@ -361,6 +391,7 @@
         tempMax: Math.round(temp + 12 + Math.abs(temp) * 0.04),
         hab: ptype.hab * (isDwarf ? 0.4 : 1),
         deposits,
+        atmo,
         richnessFactor: 1 + (rndP.next() - 0.5) * 0.2
       };
       planetCache.set(id, planet);

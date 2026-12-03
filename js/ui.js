@@ -298,14 +298,14 @@
         const col = D.STAR_CLASSES[cls].color;
 
         const sp = starSprite(col, false);
-        const sz = 3.8 + CLASS_SIZE[cls] * 2.4 + bright * 1.2;
+        const sz = 2.4 + CLASS_SIZE[cls] * 1.6 + bright * 0.8;
         nctx.globalAlpha = 0.55 + bright * 0.4;
         nctx.drawImage(sp, pt.x - sz / 2, pt.y - sz / 2, sz, sz);
         nctx.globalAlpha = 1;
 
         const fa = 0.16 + bright * 0.3;
         fctx.globalAlpha = fa;
-        fctx.drawImage(whiteSprite, pt.x - 1.3, pt.y - 1.3, 2.6, 2.6);
+        fctx.drawImage(whiteSprite, pt.x - 1.0, pt.y - 1.0, 2.0, 2.0);
         fctx.globalAlpha = 1;
       }
     }
@@ -353,12 +353,33 @@
     return out;
   }
 
-  // Позиция звезды внутри гекса: детерминированная, без правильной сетки
+  // Позиция звезды внутри гекса: слоты, повёрнутые на случайный угол,
+  // чтобы звёзды не пересекались и не стояли правильной сеткой
+  function starHash(a, b) {
+    let h = Math.imul(a + 1, 374761393) ^ Math.imul(b + 1, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+
+  const STAR_LAYOUTS = [
+    [[0, 0]],
+    [[0, -0.34], [0, 0.34]],
+    [[0, -0.38], [-0.33, 0.22], [0.33, 0.22]],
+    [[-0.30, -0.30], [0.30, -0.30], [-0.30, 0.30], [0.30, 0.30]]
+  ];
+
   function starPoint(hexIdx, k, count, cx, cy) {
-    const h = (Math.imul(hexIdx * 13 + k * 7 + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
-    const ang = (k / Math.max(1, count)) * 6.2832 + ((h & 255) / 255 - 0.5) * 1.4;
-    const rr = (0.2 + ((h >>> 8) & 255) / 255 * 0.42) * S;
-    return { x: cx + Math.cos(ang) * rr, y: cy + Math.sin(ang) * rr };
+    const layout = STAR_LAYOUTS[Math.max(1, Math.min(4, count)) - 1];
+    const base = layout[k] || layout[0];
+    const h1 = starHash(hexIdx, 1);
+    const h2 = starHash(hexIdx, k + 7);
+    const rot = ((h1 & 1023) / 1023) * 6.2832;
+    const jx = (((h2 & 63) / 63) - 0.5) * 0.07;
+    const jy = ((((h2 >>> 6) & 63) / 63) - 0.5) * 0.07;
+    const x = (base[0] + jx) * S;
+    const y = (base[1] + jy) * S;
+    const cos = Math.cos(rot), sin = Math.sin(rot);
+    return { x: cx + x * cos - y * sin, y: cy + x * sin + y * cos };
   }
 
   function drawOverview() {
@@ -398,22 +419,24 @@
     const base = ['#0a1220', '#170f2b', '#141110', '#05030a'];
     for (let k = 0; k < 4; k++) { ctx.fillStyle = base[k]; ctx.fill(fills[k]); }
 
-    // чёрные дыры: кольца
+    // чёрные дыры: точные гексы, без кругов, вылезающих на соседние звёзды
     for (let n = 0; n < list.length; n++) {
       const i = list[n];
       if (galaxy.kind[i] !== KIND.BLACKHOLE) continue;
       const cx = centers[2 * n], cy = centers[2 * n + 1];
       const ring = galaxy.bhRing[i];
+      const hp = new Path2D();
+      hexPath(hp, cx, cy, S * 0.96);
       ctx.fillStyle = ring === 0 ? '#000' : ring <= 2 ? 'rgba(18,6,34,0.9)' : 'rgba(40,22,82,0.75)';
-      ctx.beginPath(); ctx.arc(cx, cy, S * 0.9, 0, 6.2832); ctx.fill();
+      ctx.fill(hp);
       if (ring === 0) {
         ctx.strokeStyle = 'rgba(255,150,70,0.9)';
         ctx.lineWidth = lw * 2.4;
         ctx.beginPath(); ctx.arc(cx, cy, S * 0.72, 0, 6.2832); ctx.stroke();
       } else if (ring === 3) {
         ctx.strokeStyle = 'rgba(160,110,255,0.35)';
-        ctx.lineWidth = lw;
-        ctx.beginPath(); ctx.arc(cx, cy, S * 0.8, 0, 6.2832); ctx.stroke();
+        ctx.lineWidth = lw * 1.4;
+        ctx.stroke(hp);
       }
     }
 
@@ -1049,6 +1072,7 @@
 
     const habOk = GM.habitableForRace(state.player.race, p);
     const habWhy = habOk ? '' : GM.habitabilityWhy(state.player.race, p);
+    const atmo = GM.atmosphereOf(p);
 
     const html = '<h2>' + p.name + (p.isDwarf ? ' <span class="muted small">карликовая</span>' : '') + '</h2>' +
       '<div class="sub">' + p.typeName + ' · ' + star.name + '</div>' +
@@ -1061,6 +1085,8 @@
       '<div class="kv"><span class="muted">Пригодность</span><b class="' + (habOk ? '' : 'neg') + '">' +
         (habOk ? Math.round(p.hab * 100) + '%' : '0%') + '</b></div>' +
       (habOk ? '' : '<div class="kv"><span class="muted">Жизнь</span><b class="neg">' + habWhy + '</b></div>') +
+      '<div class="kv"><span class="muted">Атмосфера</span><b class="' + (atmo.ok ? '' : 'neg') + '">' + atmo.name + '</b></div>' +
+      '<div class="small muted" style="margin:2px 0 8px">Состав: ' + atmo.mix + '</div>' +
       '<div class="kv"><span class="muted">Статус</span><b>' + status + '</b></div>' +
       '</div>' +
       '<h3>Действия</h3>' + actions + hint;

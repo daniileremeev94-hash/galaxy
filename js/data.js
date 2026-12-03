@@ -176,6 +176,16 @@
     { key: 'solidGiant',  name: 'Гигант из твёрдых веществ', giant: true, hab: 0.15, mass: [3e9, 1e10] }
   ];
 
+  // ---------- Атмосферы ----------
+  const ATMOSPHERES = [
+    { key: 'none',       name: 'Нет атмосферы',          mix: '—',                          ok: false },
+    { key: 'breathable', name: 'Пригодная для жизни',    mix: 'N₂ 78% · O₂ 21% · Ar 1%',    ok: true  },
+    { key: 'thin',       name: 'Разреженная',            mix: 'CO₂ 96% · N₂ 3%',            ok: false },
+    { key: 'toxic',      name: 'Токсичная',              mix: 'CO₂ · SO₂ · CH₄',            ok: false },
+    { key: 'methane',    name: 'Метановая',              mix: 'CH₄ 70% · H₂ 25%',           ok: false },
+    { key: 'hydrogen',   name: 'Водородная',             mix: 'H₂ 85% · He 12%',            ok: false }
+  ];
+
   // ---------- Классы звёзд ----------
   const STAR_CLASSES = [
     { key: 'whiteDwarf',  name: 'Белый карлик',     color: '#dceeff', temp: 12000, lum: 0.01 },
@@ -248,7 +258,7 @@
 
   const DATA = {
     CONFIG, CATS, RESOURCES, RES_BY_KEY,
-    BUILDINGS, RECIPES, TECHS, PLANET_TYPES, STAR_CLASSES, KIND, KIND_NAME,
+    BUILDINGS, RECIPES, TECHS, PLANET_TYPES, ATMOSPHERES, STAR_CLASSES, KIND, KIND_NAME,
     RACE_ENVS, RACE_SIZES
   };
 
