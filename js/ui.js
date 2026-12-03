@@ -213,6 +213,23 @@
 
     buildDust(o, W, H);
 
+    // далёкий фон: мелкие белые точки по всем гексам, кроме ЧД и колец 1–2
+    for (let i = 0; i < galaxy.nHex; i++) {
+      if (galaxy.kind[i] === KIND.BLACKHOLE && galaxy.bhRing[i] <= 2) continue;
+      const h = (Math.imul(i + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
+      const c = hexCenterOf(i);
+      const count = 1;
+      for (let k = 0; k < count; k++) {
+        const h2 = (Math.imul(h ^ (k + 1), 1597334677) >>> 0);
+        const dx = (((h2 & 255) / 255) - 0.5) * S * 1.25;
+        const dy = ((((h2 >>> 8) & 255) / 255) - 0.5) * S * 1.25;
+        o.fillStyle = 'rgba(200,220,255,' + (0.07 + ((h2 >>> 16) & 63) / 63 * 0.13) + ')';
+        o.beginPath();
+        o.arc(c.x + dx, c.y + dy, 0.4 + ((h2 >>> 22) & 31) / 31 * 0.55, 0, 6.2832);
+        o.fill();
+      }
+    }
+
     o.globalCompositeOperation = 'lighter';
 
     // туманности: одно облако на группу гексов
@@ -274,15 +291,12 @@
     o.fillRect(-W, -W, W * 2, W * 2);
     o.restore();
 
-    // ---- звёзды: два слоя, ближний и дальний ----
-    const whiteSprite = starSprite('#ffffff', false);
+    // ---- звёзды: компактные цветные точки, без больших ореолов ----
     const near = make();
     const nctx = near.getContext('2d');
     nctx.globalCompositeOperation = 'lighter';
 
     const far = make();
-    const fctx = far.getContext('2d');
-    fctx.globalCompositeOperation = 'lighter';
 
     for (let i = 0; i < galaxy.nHex; i++) {
       if (galaxy.kind[i] !== KIND.STAR) continue;
@@ -298,17 +312,17 @@
 
         const bright = Math.min(1, CLASS_BRIGHT[cls] * fade * 1.15);
         const col = D.STAR_CLASSES[cls].color;
+        const rr = 1.1 + bright * 0.8;
 
-        const sp = starSprite(col, false);
-        const sz = 2.4 + CLASS_SIZE[cls] * 1.6 + bright * 0.8;
-        nctx.globalAlpha = 0.55 + bright * 0.4;
-        nctx.drawImage(sp, pt.x - sz / 2, pt.y - sz / 2, sz, sz);
+        nctx.globalAlpha = 0.65 + bright * 0.35;
+        nctx.fillStyle = col;
+        nctx.beginPath(); nctx.arc(pt.x, pt.y, rr, 0, 6.2832); nctx.fill();
+        if (bright > 0.25) {
+          nctx.globalAlpha = 0.8;
+          nctx.fillStyle = 'rgba(255,255,255,0.75)';
+          nctx.beginPath(); nctx.arc(pt.x, pt.y, Math.max(0.3, rr * 0.35), 0, 6.2832); nctx.fill();
+        }
         nctx.globalAlpha = 1;
-
-        const fa = 0.16 + bright * 0.3;
-        fctx.globalAlpha = fa;
-        fctx.drawImage(whiteSprite, pt.x - 1.0, pt.y - 1.0, 2.0, 2.0);
-        fctx.globalAlpha = 1;
       }
     }
 
@@ -2004,6 +2018,7 @@
     $('menu').classList.remove('hidden');
     $('menuSeed').textContent = state ? 'сид ' + state.seed : '';
     $('menuSeed').style.display = state ? '' : 'none';
+    updateContinueButton();
   }
 
   // Показать родную планету на орбите её звезды
@@ -2213,6 +2228,7 @@
         console.error(err);
         toast('Не удалось создать мир');
         $('menu').classList.remove('hidden');
+        updateContinueButton();
       } finally {
         quickBusy = false;
         if (loading) loading.classList.add('hidden');
@@ -2253,12 +2269,22 @@
   };
 
   // ---------- Меню ----------
+  function updateContinueButton() {
+    const btn = $('menuContinue');
+    if (btn) btn.style.display = hasSave() ? '' : 'none';
+  }
+
   $('menuPlay').onclick = () => {
+    startQuickWorld();
+  };
+
+  $('menuContinue').onclick = () => {
     const s = loadGame();
     if (s) {
       beginWorld(s);
       showHomeOrbit(s.player.homePlanet, 600);
     } else {
+      updateContinueButton();
       startQuickWorld();
     }
   };
@@ -2618,6 +2644,8 @@
     }
     updateHud();
   }
+
+  updateContinueButton();
 
   window.__game = {
     get state() { return state; },

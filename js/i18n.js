@@ -9,6 +9,7 @@
   const DICT = {
     ru: {
       play: 'Играть', days: '100 дней', solo: 'Одиночный мир', how: 'Как играть',
+      cont: 'Продолжить',
       admin: 'Админ тест', adminSub: 'каждый раз с нуля',
       menuSub: 'космическая стратегия в реальном времени · сезон 100 дней',
       resources: 'Ресурсы', science: 'Наука', advisor: 'Советник', menu: 'Меню',
@@ -18,6 +19,7 @@
     },
     uk: {
       play: 'Грати', days: '100 днів', solo: 'Одиночний світ', how: 'Як грати',
+      cont: 'Продовжити',
       admin: 'Адмін тест', adminSub: 'кожного разу з нуля',
       menuSub: 'космічна стратегія в реальному часі · сезон 100 днів',
       resources: 'Ресурси', science: 'Наука', advisor: 'Радник', menu: 'Меню',
@@ -27,6 +29,7 @@
     },
     be: {
       play: 'Гуляць', days: '100 дзён', solo: 'Адзіночны свет', how: 'Як гуляць',
+      cont: 'Працягнуць',
       admin: 'Адмін тэст', adminSub: 'кожны раз з нуля',
       menuSub: 'касмічная стратэгія ў рэальным часе · сезон 100 дзён',
       resources: 'Рэсурсы', science: 'Навука', advisor: 'Раднік', menu: 'Меню',
@@ -36,6 +39,7 @@
     },
     en: {
       play: 'Play', days: '100 days', solo: 'Solo world', how: 'How to play',
+      cont: 'Continue',
       admin: 'Admin test', adminSub: 'fresh start every time',
       menuSub: 'real-time space strategy · 100-day season',
       resources: 'Resources', science: 'Science', advisor: 'Advisor', menu: 'Menu',
@@ -45,6 +49,7 @@
     },
     zh: {
       play: '开始游戏', days: '100 天', solo: '单人世界', how: '玩法',
+      cont: '继续',
       admin: '管理测试', adminSub: '每次从头开始',
       menuSub: '实时太空策略 · 100 天赛季',
       resources: '资源', science: '科技', advisor: '顾问', menu: '菜单',
