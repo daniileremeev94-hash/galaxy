@@ -42,6 +42,8 @@
   let pointers = new Map();
   let pinch = null;
   let planetHexCache = new Map();
+  let hexContentCache = new Map();
+  let hexObjectHits = [];
   let seenAdvice = 0;
   let userMovedMap = false;
 
@@ -130,7 +132,7 @@
 
   function zoomAt(sx, sy, factor) {
     const z0 = view.zoom;
-    const z1 = clamp(z0 * factor, minZoom, 60);
+    const z1 = clamp(z0 * factor, minZoom, 12);
     if (z1 === z0) return;
     const wx = (sx - view.w / 2) / z0 + view.camX;
     const wy = (sy - view.h / 2) / z0 + view.camY;
@@ -634,8 +636,8 @@
 
     if (ring <= 2) {
       const voidG = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 4.5);
-      voidG.addColorStop(0, 'rgba(24,8,48,0.55)');
-      voidG.addColorStop(0.6, 'rgba(10,4,24,0.35)');
+      voidG.addColorStop(0, 'rgba(24,8,48,0.35)');
+      voidG.addColorStop(0.6, 'rgba(10,4,24,0.22)');
       voidG.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = voidG;
       ctx.fillRect(0, 0, view.w, view.h);
@@ -643,8 +645,8 @@
       return;
     }
 
-    // кольцо 3 — просто пустой космос
-    ctx.fillStyle = '#04050a';
+    // кольцо 3 — просто пустой космос, сетку гексов оставляем
+    ctx.fillStyle = 'rgba(4,5,10,0.18)';
     ctx.fillRect(0, 0, view.w, view.h);
     label('Пустой космос');
   }
@@ -686,93 +688,158 @@
     }
   }
 
-  // Туманность: 1–4 сгустка газа, 1–2 пятна рассеянных материалов,
-  // 0–3 скопления мелких метеоритов.
-  function drawNebulaContent(hexIdx, cx, cy, R) {
-    const rnd = hexRng(hexIdx, 'nebula');
-    const gasCount = 1 + rnd.int(4);
-    const matCount = 1 + rnd.int(2);
-    const clusterCount = rnd.int(4);
+  // Объекты гекса: газ, рассеянные материалы, метеориты.
+  // Каждый объект привязан к мини-гексу и лежит внутри его границ.
+  function getHexObjects(hexIdx) {
+    if (hexContentCache.has(hexIdx)) return hexContentCache.get(hexIdx);
+    const kind = galaxy.kind[hexIdx];
+    if (kind !== D.KIND.NEBULA && kind !== D.KIND.METEOR) return [];
+    const rnd = GEN.rngFor(galaxy.seed, 'content', hexIdx);
+    const objs = [];
+    const used = new Set();
+    let id = 0;
 
-    const palette = [
-      [175, 135, 255], [120, 160, 255], [150, 110, 230], [110, 200, 220]
-    ];
-    for (let i = 0; i < gasCount; i++) {
-      const a = rnd.next() * 6.2832;
-      const rr = R * (0.2 + rnd.next() * 2.8);
-      const x = cx + Math.cos(a) * rr;
-      const y = cy + Math.sin(a) * rr * 0.9;
-      const rad = R * (0.85 + rnd.next() * 1.15);
-      const c = palette[rnd.int(palette.length)];
-      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
-      g.addColorStop(0, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.28)');
-      g.addColorStop(0.55, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.12)');
-      g.addColorStop(1, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.2832); ctx.fill();
-    }
+    const cell = () => {
+      for (let guard = 0; guard < 200; guard++) {
+        const q = rnd.int(9) - 4;
+        const r = rnd.int(9) - 4;
+        if (Math.abs(q + r) > 4) continue;
+        const key = q + ',' + r;
+        if (used.has(key)) continue;
+        used.add(key);
+        return { q, r };
+      }
+      return { q: 0, r: 0 };
+    };
 
-    for (let i = 0; i < matCount; i++) {
-      const a = rnd.next() * 6.2832;
-      const rr = R * (0.3 + rnd.next() * 2.6);
-      const x = cx + Math.cos(a) * rr;
-      const y = cy + Math.sin(a) * rr * 0.9;
-      const n = 9 + rnd.int(7);
-      for (let j = 0; j < n; j++) {
-        const ang = rnd.next() * 6.2832;
-        const dist = R * (0.1 + rnd.next() * 0.65);
-        ctx.fillStyle = j % 3 ? 'rgba(215,200,160,0.65)' : 'rgba(135,220,205,0.55)';
-        ctx.beginPath();
-        ctx.arc(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 0.7 + rnd.next() * 1.2, 0, 6.2832);
-        ctx.fill();
+    const add = (kindName, opts) => {
+      objs.push({
+        id: id++, kind: kindName, cell: opts.cell,
+        ox: opts.ox || 0, oy: opts.oy || 0,
+        r: opts.r, resource: opts.resource, amount: opts.amount
+      });
+    };
+
+    const gasRes = ['hydrogen', 'oxygen'];
+    const matRes = ['iron', 'copper', 'aluminum', 'zinc'];
+    const rockRes = ['iron', 'stone'];
+    const richRes = ['iron', 'stone', 'gold', 'silver', 'uranium'];
+
+    if (kind === D.KIND.NEBULA) {
+      const gas = 1 + rnd.int(4);
+      for (let i = 0; i < gas; i++) {
+        add('gas', {
+          cell: cell(),
+          ox: (rnd.next() - 0.5) * 0.2, oy: (rnd.next() - 0.5) * 0.2,
+          r: 0.28 + rnd.next() * 0.14,
+          resource: gasRes[rnd.int(2)], amount: 40 + rnd.int(81)
+        });
+      }
+      const mats = 1 + rnd.int(2);
+      for (let i = 0; i < mats; i++) {
+        add('material', {
+          cell: cell(),
+          ox: (rnd.next() - 0.5) * 0.2, oy: (rnd.next() - 0.5) * 0.2,
+          r: 0.34,
+          resource: matRes[rnd.int(matRes.length)], amount: 20 + rnd.int(41)
+        });
+      }
+      const clusters = rnd.int(4);
+      for (let c = 0; c < clusters; c++) {
+        const cellC = cell();
+        const n = 3 + rnd.int(4);
+        for (let j = 0; j < n; j++) {
+          add('smallRock', {
+            cell: cellC,
+            ox: (rnd.next() - 0.5) * 0.28, oy: (rnd.next() - 0.5) * 0.28,
+            r: 0.05 + rnd.next() * 0.035,
+            resource: rockRes[rnd.int(2)], amount: 10 + rnd.int(21)
+          });
+        }
+      }
+    } else {
+      const large = 2 + rnd.int(4);
+      for (let i = 0; i < large; i++) {
+        add('largeRock', {
+          cell: cell(),
+          ox: (rnd.next() - 0.5) * 0.16, oy: (rnd.next() - 0.5) * 0.16,
+          r: 0.2 + rnd.next() * 0.1,
+          resource: richRes[rnd.int(richRes.length)], amount: 80 + rnd.int(121)
+        });
+      }
+      const groups = 2 + rnd.int(3);
+      for (let g = 0; g < groups; g++) {
+        const cellG = cell();
+        const n = 1 + rnd.int(3);
+        for (let j = 0; j < n; j++) {
+          add('smallRock', {
+            cell: cellG,
+            ox: (rnd.next() - 0.5) * 0.3, oy: (rnd.next() - 0.5) * 0.3,
+            r: 0.055 + rnd.next() * 0.035,
+            resource: rockRes[rnd.int(2)], amount: 10 + rnd.int(21)
+          });
+        }
       }
     }
 
-    for (let i = 0; i < clusterCount; i++) {
+    hexContentCache.set(hexIdx, objs);
+    return objs;
+  }
+
+  function drawGas(x, y, radius, rnd) {
+    const palette = [[175, 135, 255], [120, 160, 255], [150, 110, 230], [110, 200, 220]];
+    const c = palette[rnd.int(palette.length)];
+    const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    g.addColorStop(0, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.34)');
+    g.addColorStop(0.55, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.15)');
+    g.addColorStop(1, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, radius, 0, 6.2832); ctx.fill();
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) {
       const a = rnd.next() * 6.2832;
-      const rr = R * (0.3 + rnd.next() * 2.6);
-      const x = cx + Math.cos(a) * rr;
-      const y = cy + Math.sin(a) * rr * 0.9;
-      const n = 3 + rnd.int(4);
-      for (let j = 0; j < n; j++) {
-        const ang = rnd.next() * 6.2832;
-        const dist = R * (0.06 + rnd.next() * 0.3);
-        drawRock(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 1.8 + rnd.next() * 1.6, rnd, true);
-      }
+      const d = radius * 0.35;
+      const x2 = x + Math.cos(a) * d;
+      const y2 = y + Math.sin(a) * d;
+      const r2 = radius * (0.25 + rnd.next() * 0.25);
+      const g2 = ctx.createRadialGradient(x2, y2, 0, x2, y2, r2);
+      g2.addColorStop(0, 'rgba(220,210,255,0.18)');
+      g2.addColorStop(1, 'rgba(150,130,255,0)');
+      ctx.fillStyle = g2;
+      ctx.beginPath(); ctx.arc(x2, y2, r2, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawMaterial(x, y, radius, rnd) {
+    const n = 12 + rnd.int(8);
+    for (let i = 0; i < n; i++) {
+      const a = rnd.next() * 6.2832;
+      const d = radius * (0.15 + rnd.next() * 0.7);
+      ctx.fillStyle = i % 3 ? 'rgba(215,200,160,0.7)' : 'rgba(135,220,205,0.55)';
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 0.8 + rnd.next() * 1.3, 0, 6.2832);
+      ctx.fill();
     }
   }
 
-  // Метеоритное поле: 2–5 крупных метеоритов и мелкие группами
-  // по 1–3 штуки в 2–4 мини-гексах.
-  function drawMeteorContent(hexIdx, cx, cy, R) {
-    const rnd = hexRng(hexIdx, 'meteor');
-    const largeCount = 2 + rnd.int(4);
-    for (let i = 0; i < largeCount; i++) {
-      const a = rnd.next() * 6.2832;
-      const rr = R * (0.45 + rnd.next() * 2.7);
-      const x = cx + Math.cos(a) * rr;
-      const y = cy + Math.sin(a) * rr * 0.9;
-      drawRock(x, y, R * (0.22 + rnd.next() * 0.16), rnd, false);
-    }
-
-    const groups = 2 + rnd.int(3);
-    const used = new Set();
-    let placed = 0, guard = 0;
-    while (placed < groups && guard++ < 100) {
-      const q = rnd.int(9) - 4;
-      const r = rnd.int(9) - 4;
-      if (Math.abs(q + r) > 4) continue;
-      const key = q + ',' + r;
-      if (used.has(key)) continue;
-      used.add(key);
-      const p = axialToScreen(q, r, R, cx, cy);
-      const n = 1 + rnd.int(3);
-      for (let j = 0; j < n; j++) {
-        const ang = rnd.next() * 6.2832;
-        const dist = R * (0.05 + rnd.next() * 0.24);
-        drawRock(p.x + Math.cos(ang) * dist, p.y + Math.sin(ang) * dist, 3.0 + rnd.next() * 2.2, rnd, true);
-      }
-      placed++;
+  function drawHexObjects(hexIdx, cx, cy, R) {
+    hexObjectHits = [];
+    const objs = getHexObjects(hexIdx);
+    for (const o of objs) {
+      const key = hexIdx + ':' + o.id;
+      if (state.hexMined && state.hexMined[key]) continue;
+      const cellP = axialToScreen(o.cell.q, o.cell.r, R, cx, cy);
+      const x = cellP.x + o.ox * R;
+      const y = cellP.y + o.oy * R;
+      const rr = o.r * R;
+      const ornd = GEN.rngFor(galaxy.seed, 'objdraw', hexIdx, o.id);
+      if (o.kind === 'gas') drawGas(x, y, rr, ornd);
+      else if (o.kind === 'material') drawMaterial(x, y, rr, ornd);
+      else if (o.kind === 'largeRock') drawRock(x, y, rr, ornd, false);
+      else drawRock(x, y, rr, ornd, true);
+      hexObjectHits.push({ x, y, r: Math.max(10, rr * 1.3), obj: o, hexIdx });
     }
   }
 
@@ -780,6 +847,7 @@
     const cx = view.w / 2 + hexPanX, cy = view.h / 2 + 10 + hexPanY;
     const R = Math.min(view.w, view.h) * 0.42 / (HEX_VIEW_RINGS * 1.5 + 0.5);
     hexStarHits = [];
+    hexObjectHits = [];
 
     const hexIdx = hexViewIdx;
     const kind = galaxy.kind[hexIdx];
@@ -792,11 +860,6 @@
     bg.addColorStop(1, '#03040a');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, view.w, view.h);
-
-    if (isHole) {
-      drawBlackHoleView(cx, cy, R, ring);
-      return;
-    }
 
     for (let q = -HEX_VIEW_RINGS; q <= HEX_VIEW_RINGS; q++) {
       for (let r = -HEX_VIEW_RINGS; r <= HEX_VIEW_RINGS; r++) {
@@ -827,13 +890,13 @@
       }
     }
 
-    if (kind === D.KIND.NEBULA) {
-      drawNebulaContent(hexIdx, cx, cy, R);
+    if (isHole) {
+      drawBlackHoleView(cx, cy, R, ring);
       return;
     }
 
-    if (kind === D.KIND.METEOR) {
-      drawMeteorContent(hexIdx, cx, cy, R);
+    if (kind === D.KIND.NEBULA || kind === D.KIND.METEOR) {
+      drawHexObjects(hexIdx, cx, cy, R);
       return;
     }
 
@@ -1213,6 +1276,49 @@
     openModal(html);
   }
 
+  function openHexObject(hit) {
+    const o = hit.obj;
+    const res = D.RES_BY_KEY[o.resource];
+    const key = hit.hexIdx + ':' + o.id;
+    const collected = !!(state.hexMined && state.hexMined[key]);
+    const label = o.kind === 'gas' ? 'Сгусток газа'
+      : o.kind === 'material' ? 'Рассеянный материал'
+        : o.kind === 'largeRock' ? 'Крупный метеорит' : 'Мелкий метеорит';
+    const col = hit.hexIdx % galaxy.cols;
+    const row = (hit.hexIdx / galaxy.cols) | 0;
+    const html = '<h2>' + label + '</h2>' +
+      '<div class="sub">Гекс ' + col + ':' + row + '</div>' +
+      '<div class="block">' +
+      '<div class="kv"><span class="muted">Ресурс</span><b>' + (res.icon || '') + ' ' + res.name + '</b></div>' +
+      '<div class="kv"><span class="muted">Количество</span><b>' + o.amount + ' ' + (res.unit || '') + '</b></div>' +
+      '</div>' +
+      (collected
+        ? '<div class="small muted">Уже собрано</div>'
+        : '<button class="big" id="collectHexObj">Собрать</button>');
+    openModal(html);
+    if (!collected) {
+      $('collectHexObj').onclick = () => collectHexObject(hit);
+    }
+  }
+
+  function collectHexObject(hit) {
+    const o = hit.obj;
+    const key = hit.hexIdx + ':' + o.id;
+    if (!state.hexMined) state.hexMined = {};
+    if (state.hexMined[key]) return;
+    state.hexMined[key] = true;
+    const res = D.RES_BY_KEY[o.resource];
+    state.player.res[o.resource] = (state.player.res[o.resource] || 0) + o.amount;
+    state.stats.decisions = (state.stats.decisions || 0) + 1;
+    GM.pushLog(state, '⛏ Собрано: ' + res.name + ' ' + o.amount + ' ' + (res.unit || ''), 'build');
+    closeModal();
+    saveGame(false);
+    toast('Собрано: ' + res.name + ' ' + o.amount + ' ' + (res.unit || ''));
+    lastHud = 0;
+    updateHud();
+    requestRender();
+  }
+
   function openStarCard(starIdx) {
     const st = galaxy.getStar(starIdx);
     const hex = GM.starHexIndex(galaxy, starIdx);
@@ -1427,12 +1533,14 @@
     }
 
     if (kind === D.KIND.NEBULA) {
-      html += '<div class="sub">Туманность</div><p class="small muted">Облако газа и пыли. Планет и колоний здесь нет, но сквозь него проходят маршруты.</p>';
+      html += '<div class="sub">Туманность</div><p class="small muted">Облако газа и пыли. Планет и колоний здесь нет, но сквозь него проходят маршруты.</p>' +
+        '<p class="small muted">Клик по сгустку газа, материалу или метеориту в гексе — собрать ресурс.</p>';
       sideBody.innerHTML = html;
       return;
     }
     if (kind === D.KIND.METEOR) {
-      html += '<div class="sub">Метеоритное поле</div><p class="small muted">Астероиды с залежами. Масса каждого тела конечна — добыча её уменьшает.</p>';
+      html += '<div class="sub">Метеоритное поле</div><p class="small muted">Астероиды с залежами. Масса каждого тела конечна — добыча её уменьшает.</p>' +
+        '<p class="small muted">Клик по крупному или мелкому метеориту в гексе — собрать ресурс.</p>';
       sideBody.innerHTML = html;
       return;
     }
@@ -1860,6 +1968,9 @@
     viewMode = 'global';
     hexViewIdx = -1;
     sysStarIdx = -1;
+    userMovedMap = false;
+    hexContentCache = new Map();
+    hexObjectHits = [];
     overviewBase = null;
     overviewFar = null;
     overviewNear = null;
@@ -2144,7 +2255,6 @@
   $('menuPlay').onclick = () => {
     const s = loadGame();
     if (s) {
-      userMovedMap = true;
       beginWorld(s);
       showHomeOrbit(s.player.homePlanet, 600);
     } else {
@@ -2326,6 +2436,8 @@
           openHexView(hex);
         } else closePanel();
       } else if (viewMode === 'hex') {
+        const objHit = findHit(hexObjectHits, p.x, p.y);
+        if (objHit) { openHexObject(objHit); return; }
         const hit = findHit(hexStarHits, p.x, p.y);
         if (hit) openSystem(hit.starIdx);
       } else if (viewMode === 'system') {
@@ -2472,7 +2584,7 @@
     if (params.get('colony') === '1') openColony(state.player.homePlanet);
     if (params.has('z')) {
       userMovedMap = true;
-      view.zoom = clamp(Number(params.get('z')) || 4, 0.3, 60);
+      view.zoom = clamp(Number(params.get('z')) || 4, 0.3, 12);
       if (state.player.homePlanet != null) {
         const p = GM.planetOf(state, state.player.homePlanet);
         const hex = GM.starHexIndex(galaxy, p.starIdx);
@@ -2508,6 +2620,8 @@
 
   window.__game = {
     get state() { return state; },
+    get hexObjectHits() { return hexObjectHits; },
+    get view() { return view; },
     beginWorld, openHex, openColony, openHexView, openSystem, openPlanetCard,
     render: () => { render(); }
   };

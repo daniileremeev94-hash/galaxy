@@ -68,7 +68,8 @@
         built: 0, colonized: 0, captured: 0,
         maxPop: 0, repLost: 0, decisions: 0
       },
-      flags: { aiInheritOffered: true }
+      flags: { aiInheritOffered: true },
+      hexMined: {}
     };
 
     for (const r of D.RESOURCES) state.player.res[r.key] = 0;
@@ -872,7 +873,8 @@
       log: state.log,
       advice: state.advice,
       scoreHistory: state.scoreHistory,
-      stats: state.stats
+      stats: state.stats,
+      hexMined: state.hexMined
     };
   }
 
@@ -896,6 +898,7 @@
     state.advice = save.advice || [];
     state.scoreHistory = save.scoreHistory || [];
     state.stats = save.stats || state.stats;
+    state.hexMined = save.hexMined || {};
     reindex(state);
     return state;
   }
