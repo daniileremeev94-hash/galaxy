@@ -1005,7 +1005,12 @@
 
   function goBack() {
     if (viewMode === 'system') {
-      viewMode = 'hex';
+      // система открыта напрямую (интро родной планеты) — сразу в галактику
+      if (hexViewIdx < 0) {
+        viewMode = 'global';
+      } else {
+        viewMode = 'hex';
+      }
       sysStarIdx = -1;
     } else if (viewMode === 'hex') {
       viewMode = 'global';
@@ -1757,6 +1762,18 @@
     $('menuSeed').style.display = state ? '' : 'none';
   }
 
+  // Показать родную планету на орбите её звезды
+  function showHomeOrbit(planetId, delay) {
+    if (planetId == null) return;
+    setTimeout(() => {
+      if (!state || !galaxy || state.player.homePlanet !== planetId) return;
+      const p = GM.planetOf(state, planetId);
+      if (!p) return;
+      openSystem(p.starIdx);
+      toast('Родная планета — ' + p.name + ' · «← Назад» — карта галактики');
+    }, delay == null ? 500 : delay);
+  }
+
   function newGameFlow(seed) {
     const s = GM.createGame(seed);
     GM.startGame(s, { bots: 100 });
@@ -1795,6 +1812,7 @@
         if (bot) GM.pushLog(s, '👑 Вы приняли управление фракцией «' + bot.name + '»', 'diplomacy');
       }
       beginWorld(s);
+      showHomeOrbit(s.player.homePlanet, 600);
     };
 
     $('newGame').classList.remove('hidden');
@@ -1926,6 +1944,7 @@
       $('settle').classList.add('hidden');
       quick = null;
       beginWorld(q.state);
+      showHomeOrbit(planet.id, 600);
     }, 3050);
   }
 
@@ -1994,6 +2013,7 @@
     if (s) {
       userMovedMap = true;
       beginWorld(s);
+      showHomeOrbit(s.player.homePlanet, 600);
     } else {
       startQuickWorld();
     }
@@ -2344,11 +2364,6 @@
   if (params.get('newgame') === '1') {
     $('menu').classList.add('hidden');
     showNewGame();
-  }
-
-  // ?admin=1 — каждый запуск с нуля: сброс сохранения и выбор планеты
-  if (params.get('admin') === '1' || params.get('fresh') === '1') {
-    startAdminWorld();
   }
 
   if (state && params.has('modal')) {
