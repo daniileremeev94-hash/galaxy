@@ -486,7 +486,8 @@
         const cnt = galaxy.hexStars[i];
         if (!cnt) continue;
         const s0 = galaxy.starStart[i];
-        const rBase = cnt === 1 ? 1.15 : 0.8;
+        const rPix = cnt === 1 ? 2.3 : 1.6;
+        const rBase = rPix / Math.max(0.35, view.zoom);
         const pts = [];
 
         // лёгкий детерминированный разброс, чтобы звёзды не стояли по сетке
@@ -495,12 +496,6 @@
           pts.push({ x: pt.x, y: pt.y, cls: galaxy.starClass[s0 + kk] });
         }
 
-        ctx.globalCompositeOperation = 'lighter';
-        for (const q of pts) {
-          ctx.fillStyle = rgba(hexToRgb(D.STAR_CLASSES[q.cls].color), 0.08);
-          ctx.beginPath(); ctx.arc(q.x, q.y, rBase * 1.8, 0, 6.2832); ctx.fill();
-        }
-        ctx.globalCompositeOperation = 'source-over';
         for (const q of pts) {
           ctx.fillStyle = D.STAR_CLASSES[q.cls].color;
           ctx.beginPath(); ctx.arc(q.x, q.y, rBase, 0, 6.2832); ctx.fill();
@@ -524,8 +519,7 @@
   // владения: точки планет
   function drawOwners() {
     const r = visibleRange();
-    const showAll = view.zoom >= 4.5;
-    const rad = Math.max(1.1, 2.1 / Math.sqrt(view.zoom));
+    const rad = Math.max(0.22, 2.6 / view.zoom);
 
     state.owners.forEach((owner, pid) => {
       const hex = planetHexById(pid);
@@ -543,24 +537,6 @@
       ctx.fillStyle = color;
       ctx.beginPath(); ctx.arc(pos.x, pos.y, rad, 0, 6.2832); ctx.fill();
     });
-
-    if (showAll) {
-      // свободные планеты — тусклые точки
-      ctx.fillStyle = 'rgba(140,160,190,0.35)';
-      for (const i of collectVisible()) {
-        if (galaxy.kind[i] !== D.KIND.STAR) continue;
-        const c = GEN.hexCenter(i % galaxy.cols, (i / galaxy.cols) | 0, S);
-        const stars = galaxy.hexStarsList(i);
-        for (const sidx of stars) {
-          const star = galaxy.getStar(sidx);
-          for (const pl of star.planets) {
-            if (state.owners.has(pl.id)) continue;
-            const pos = planetOffset(pl.id, c);
-            ctx.beginPath(); ctx.arc(pos.x, pos.y, 0.2, 0, 6.2832); ctx.fill();
-          }
-        }
-      }
-    }
   }
 
   function planetHexById(pid) {
@@ -1929,7 +1905,8 @@
     } else if (act === 'toMenu') {
       saveGame(true); closeModal(); toMenu();
     } else if (act === 'newGame') {
-      closeModal(); toMenu(); showNewGame();
+      closeModal();
+      startPlanetFirstNewGame();
     }
   }
 
@@ -2018,7 +1995,6 @@
     $('menu').classList.remove('hidden');
     $('menuSeed').textContent = state ? 'сид ' + state.seed : '';
     $('menuSeed').style.display = state ? '' : 'none';
-    updateContinueButton();
   }
 
   // Показать родную планету на орбите её звезды
@@ -2098,7 +2074,14 @@
   }
 
   // Несколько разных свободных планет, пригодных для колонии
-  function samplePlanets(s, count, used) {
+  function planetFitsForChoice(p) {
+    if (p.temperature < 100 || p.temperature > 200) return false;
+    if (!GM.atmosphereOf(p).ok) return false;
+    if (p.typeKey === 'continental' || p.typeKey === 'ocean') return true;
+    return p.typeKey === 'desert' && !!(p.deposits && p.deposits.water);
+  }
+
+  function samplePlanets(s, count, used, allTypes) {
     const out = [];
     const taken = new Set(used || []);
     const g = s.galaxy;
@@ -2109,7 +2092,7 @@
       if (!st.planets.length) continue;
       const p = st.planets[Math.floor(Math.random() * st.planets.length)];
       if (s.owners.has(p.id) || taken.has(p.id)) continue;
-      if (!GM.habitableForRace(s.player.race, p)) continue;
+      if (allTypes ? !planetFitsForChoice(p) : !GM.habitableForRace(s.player.race, p)) continue;
       taken.add(p.id);
       out.push(p);
     }
@@ -2119,7 +2102,7 @@
   function rollQuickPlanets(count) {
     if (!quick) return;
     const need = Math.max(1, Math.min(3, count));
-    const picks = samplePlanets(quick.state, need, quick.used);
+    const picks = samplePlanets(quick.state, need, quick.used, quick.mode === 'newgame');
     if (!picks.length) return;
     picks.forEach(p => quick.used.add(p.id));
     quick.offers = picks;
@@ -2139,6 +2122,7 @@
         : 'Осталась 1 планета — можно сразу заселять';
     $('wsReroll').disabled = n <= 1;
     $('wsConfirm').disabled = q.selected < 0;
+    $('wsConfirm').textContent = q.mode === 'newgame' ? 'Выбрать планету' : 'Заселить';
 
     $('wsCards').innerHTML = q.offers.map((p, i) => {
       const c = planetColors(p);
@@ -2222,18 +2206,77 @@
         GM.startGame(s, { bots: 100, playerHome: false });
         s.player.race = { env: pendingRace.env, size: pendingRace.size };
         s.speed = 1;
-        quick = { state: s, offers: [], selected: -1, used: new Set(), token: 0 };
+        quick = { state: s, offers: [], selected: -1, used: new Set(), token: 0, mode: 'play' };
         rollQuickPlanets(3);
       } catch (err) {
         console.error(err);
         toast('Не удалось создать мир');
         $('menu').classList.remove('hidden');
-        updateContinueButton();
       } finally {
         quickBusy = false;
         if (loading) loading.classList.add('hidden');
       }
     }, 40);
+  }
+
+  // Планета → раса → игра (кнопка «Новая игра» в меню игры)
+  function planetRaceHint(p) {
+    if (p.typeKey === 'ocean') return { env: 'water', size: 'medium', text: 'Океан: лучше подходит водная раса' };
+    if (p.typeKey === 'desert') return { env: 'land', size: 'small', text: 'Пустыня: лучше подходят малые наземные' };
+    return { env: 'land', size: 'medium', text: 'Материки: подходят любой расе' };
+  }
+
+  function startPlanetFirstNewGame() {
+    if (quickBusy) return;
+    if (quick) { quick.token++; quick = null; }
+    $('worldStart').classList.add('hidden');
+    $('settle').classList.add('hidden');
+    closeModal();
+    closePanel();
+    $('menu').classList.add('hidden');
+    quickBusy = true;
+    const loading = $('loading');
+    if (loading) loading.classList.remove('hidden');
+    setTimeout(() => {
+      try {
+        const seed = Math.random().toString(36).slice(2, 10);
+        const s = GM.createGame(seed);
+        s.player.race = { env: 'land', size: 'medium' };
+        GM.startGame(s, { bots: 100, playerHome: false });
+        s.speed = 1;
+        quick = { state: s, offers: [], selected: -1, used: new Set(), token: 0, mode: 'newgame' };
+        rollQuickPlanets(3);
+      } catch (err) {
+        console.error(err);
+        toast('Не удалось создать мир');
+        $('menu').classList.remove('hidden');
+      } finally {
+        quickBusy = false;
+        if (loading) loading.classList.add('hidden');
+      }
+    }, 40);
+  }
+
+  function openRaceForPlanet(planet) {
+    if (!quick) return;
+    const hint = planetRaceHint(planet);
+    pendingRace = { env: hint.env, size: hint.size };
+    $('worldStart').classList.add('hidden');
+    $('seedField').style.display = 'none';
+    $('seedNote').style.display = 'none';
+    $('startChoices').onclick = null;
+    $('startChoices').innerHTML =
+      '<div class="small muted" style="margin:8px 0 10px">Родная планета: <b>' + planet.name + '</b> · ' +
+        planet.typeName + ' · ' + planet.temperature + ' °C<br>' + hint.text + '</div>' +
+      '<button class="big" id="startPlanetGame">Начать игру</button>';
+    buildRacePicker();
+    $('newGame').classList.remove('hidden');
+    $('startPlanetGame').onclick = () => {
+      if (!quick) return;
+      quick.state.player.race = { env: pendingRace.env, size: pendingRace.size };
+      $('newGame').classList.add('hidden');
+      settleQuickPlanet(planet);
+    };
   }
 
   // Админ-тест: всегда новый мир с нуля, сохранение сбрасывается
@@ -2253,7 +2296,9 @@
 
   $('wsConfirm').onclick = () => {
     if (!quick || quick.selected < 0) return;
-    settleQuickPlanet(quick.offers[quick.selected]);
+    const planet = quick.offers[quick.selected];
+    if (quick.mode === 'newgame') openRaceForPlanet(planet);
+    else settleQuickPlanet(planet);
   };
 
   $('wsReroll').onclick = () => {
@@ -2263,28 +2308,22 @@
 
   $('wsSkip').onclick = () => {
     if (!quick) return;
-    let p = samplePlanets(quick.state, 1, quick.used)[0];
-    if (!p) p = samplePlanets(quick.state, 1, new Set())[0];
-    if (p) settleQuickPlanet(p);
+    const allTypes = quick.mode === 'newgame';
+    let p = samplePlanets(quick.state, 1, quick.used, allTypes)[0];
+    if (!p) p = samplePlanets(quick.state, 1, new Set(), allTypes)[0];
+    if (p) {
+      if (allTypes) openRaceForPlanet(p);
+      else settleQuickPlanet(p);
+    }
   };
 
   // ---------- Меню ----------
-  function updateContinueButton() {
-    const btn = $('menuContinue');
-    if (btn) btn.style.display = hasSave() ? '' : 'none';
-  }
-
   $('menuPlay').onclick = () => {
-    startQuickWorld();
-  };
-
-  $('menuContinue').onclick = () => {
     const s = loadGame();
     if (s) {
       beginWorld(s);
       showHomeOrbit(s.player.homePlanet, 600);
     } else {
-      updateContinueButton();
       startQuickWorld();
     }
   };
@@ -2302,6 +2341,8 @@
   I18N.apply();
 
   function showNewGame() {
+    $('seedField').style.display = '';
+    $('seedNote').style.display = '';
     $('startChoices').innerHTML = '';
     buildRacePicker();
     $('newGame').classList.remove('hidden');
@@ -2310,10 +2351,14 @@
   $('seedRandom').onclick = () => { $('seedInput').value = Math.random().toString(36).slice(2, 10); };
 
   $('newGame').addEventListener('click', e => {
-    if (e.target === $('newGame')) {
-      $('newGame').classList.add('hidden');
+    if (e.target !== $('newGame')) return;
+    $('newGame').classList.add('hidden');
+    if (quick && quick.mode === 'newgame') {
+      quick = null;
       if (!state) $('menu').classList.remove('hidden');
+      return;
     }
+    if (!state) $('menu').classList.remove('hidden');
   });
 
   // кнопка «создать» появляется после ввода сида
@@ -2644,8 +2689,6 @@
     }
     updateHud();
   }
-
-  updateContinueButton();
 
   window.__game = {
     get state() { return state; },

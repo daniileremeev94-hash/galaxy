@@ -65,7 +65,6 @@
     <div class="menu-sub" data-i18n="menuSub">космическая стратегия в реальном времени · сезон 100 дней</div>
     <div class="menu-buttons">
       <button class="big" id="menuPlay"><span data-i18n="play">Играть</span><span class="big-sub" data-i18n="days">100 дней</span></button>
-      <button class="big ghost" id="menuContinue" data-i18n="cont" style="display:none">Продолжить</button>
       <button class="big ghost" id="menuSolo" data-i18n="solo">Одиночный мир</button>
       <button class="big ghost" id="menuAdmin"><span data-i18n="admin">Админ тест</span><span class="big-sub" data-i18n="adminSub">каждый раз с нуля</span></button>
       <button class="big ghost" id="menuHow" data-i18n="how">Как играть</button>
@@ -79,14 +78,14 @@
 <div id="newGame" class="modal hidden">
   <div class="modal-inner">
     <h2 data-i18n="newgame">Новая игра</h2>
-    <div class="field">
+    <div class="field" id="seedField">
       <label for="seedInput" data-i18n="seed">Сид мира</label>
       <div class="row">
         <input id="seedInput" spellcheck="false" autocomplete="off">
         <button class="btn" id="seedRandom">🎲</button>
       </div>
     </div>
-    <p class="muted small">Сид определяет карту, звёзды и планеты. Один и тот же сид — один и тот же мир.</p>
+    <p class="muted small" id="seedNote">Сид определяет карту, звёзды и планеты. Один и тот же сид — один и тот же мир.</p>
     <div id="racePick"></div>
     <div id="startChoices" class="choices"></div>
   </div>
