@@ -910,11 +910,12 @@
       const p = axialToScreen(q, r, R, cx, cy);
       const sr = R * 0.22;
 
-      const sprite = starSprite(star.color);
-      const sSize = R * 2.1;
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.drawImage(sprite, p.x - sSize / 2, p.y - sSize / 2, sSize, sSize);
-      ctx.globalCompositeOperation = 'source-over';
+      const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, sr * 2.2);
+      glow.addColorStop(0, 'rgba(255,255,255,0.20)');
+      glow.addColorStop(0.35, rgba(hexToRgb(star.color), 0.22));
+      glow.addColorStop(1, rgba(hexToRgb(star.color), 0));
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(p.x, p.y, sr * 2.2, 0, 6.2832); ctx.fill();
 
       ctx.fillStyle = star.color;
       ctx.beginPath(); ctx.arc(p.x, p.y, sr, 0, 6.2832); ctx.fill();
