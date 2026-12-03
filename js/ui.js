@@ -273,7 +273,7 @@
     o.restore();
 
     // ---- звёзды: два слоя, ближний и дальний ----
-    const whiteSprite = starSprite('#ffffff');
+    const whiteSprite = starSprite('#ffffff', false);
     const near = make();
     const nctx = near.getContext('2d');
     nctx.globalCompositeOperation = 'lighter';
@@ -289,26 +289,23 @@
       const c = hexCenterOf(i);
       const s0 = galaxy.starStart[i];
       const fade = sceneFade(c.x, c.y, W, H);
-      const pos = STAR_POS[n] || STAR_POS[4];
 
       for (let k = 0; k < n; k++) {
         const cls = galaxy.starClass[s0 + k];
-        const h = (Math.imul(i * 7 + k + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
-        const jx = c.x + pos[k][0] * S + (((h >>> 3) & 63) / 63 - 0.5) * 2.2;
-        const jy = c.y + pos[k][1] * S + (((h >>> 9) & 63) / 63 - 0.5) * 2.2;
+        const pt = starPoint(i, k, n, c.x, c.y);
 
         const bright = Math.min(1, CLASS_BRIGHT[cls] * fade * 1.15);
         const col = D.STAR_CLASSES[cls].color;
 
-        const sp = starSprite(col);
-        const sz = 5 + CLASS_SIZE[cls] * 3.2 + bright * 1.6;
+        const sp = starSprite(col, false);
+        const sz = 3.8 + CLASS_SIZE[cls] * 2.4 + bright * 1.2;
         nctx.globalAlpha = 0.55 + bright * 0.4;
-        nctx.drawImage(sp, jx - sz / 2, jy - sz / 2, sz, sz);
+        nctx.drawImage(sp, pt.x - sz / 2, pt.y - sz / 2, sz, sz);
         nctx.globalAlpha = 1;
 
         const fa = 0.16 + bright * 0.3;
         fctx.globalAlpha = fa;
-        fctx.drawImage(whiteSprite, jx - 1.8, jy - 1.8, 3.6, 3.6);
+        fctx.drawImage(whiteSprite, pt.x - 1.3, pt.y - 1.3, 2.6, 2.6);
         fctx.globalAlpha = 1;
       }
     }
@@ -356,11 +353,13 @@
     return out;
   }
 
-  const STAR_POS = {
-    1: [[0, 0]], 2: [[0, -0.33], [0, 0.33]],
-    3: [[0, -0.38], [-0.34, 0.24], [0.34, 0.24]],
-    4: [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]
-  };
+  // Позиция звезды внутри гекса: детерминированная, без правильной сетки
+  function starPoint(hexIdx, k, count, cx, cy) {
+    const h = (Math.imul(hexIdx * 13 + k * 7 + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
+    const ang = (k / Math.max(1, count)) * 6.2832 + ((h & 255) / 255 - 0.5) * 1.4;
+    const rr = (0.2 + ((h >>> 8) & 255) / 255 * 0.42) * S;
+    return { x: cx + Math.cos(ang) * rr, y: cy + Math.sin(ang) * rr };
+  }
 
   function drawOverview() {
     // buildOverview() выполняется отложенно: до него обзорных холстов ещё нет
@@ -447,37 +446,26 @@
       } else if (k === KIND.STAR) {
         const cnt = galaxy.hexStars[i];
         if (!cnt) continue;
-        const pos = STAR_POS[cnt] || STAR_POS[4];
         const s0 = galaxy.starStart[i];
-        const rBase = cnt === 1 ? 1.9 : 1.1;
-        ctx.globalCompositeOperation = 'lighter';
+        const rBase = cnt === 1 ? 1.15 : 0.8;
+        const pts = [];
+
+        // лёгкий детерминированный разброс, чтобы звёзды не стояли по сетке
         for (let kk = 0; kk < cnt; kk++) {
-          const cl = galaxy.starClass[s0 + kk];
-          const px = cx + pos[kk][0] * S, py = cy + pos[kk][1] * S;
-          ctx.fillStyle = rgba(hexToRgb(D.STAR_CLASSES[cl].color), 0.09);
-          ctx.beginPath(); ctx.arc(px, py, rBase * 1.7, 0, 6.2832); ctx.fill();
-        }
-        ctx.globalCompositeOperation = 'source-over';
-        for (let kk = 0; kk < cnt; kk++) {
-          const cl = galaxy.starClass[s0 + kk];
-          const px = cx + pos[kk][0] * S, py = cy + pos[kk][1] * S;
-          ctx.fillStyle = D.STAR_CLASSES[cl].color;
-          ctx.beginPath(); ctx.arc(px, py, rBase, 0, 6.2832); ctx.fill();
+          const pt = starPoint(i, kk, cnt, cx, cy);
+          pts.push({ x: pt.x, y: pt.y, cls: galaxy.starClass[s0 + kk] });
         }
 
-        // лучи: вертикальные длиннее, горизонтальные короче
         ctx.globalCompositeOperation = 'lighter';
-        for (let kk = 0; kk < cnt; kk++) {
-          const cl = galaxy.starClass[s0 + kk];
-          const px = cx + pos[kk][0] * S, py = cy + pos[kk][1] * S;
-          const col = hexToRgb(D.STAR_CLASSES[cl].color);
-          ctx.strokeStyle = rgba(col, 0.5);
-          ctx.lineWidth = 0.3;
-          ctx.beginPath(); ctx.moveTo(px, py - rBase * 3.4); ctx.lineTo(px, py + rBase * 3.4); ctx.stroke();
-          ctx.strokeStyle = rgba(col, 0.34);
-          ctx.beginPath(); ctx.moveTo(px - rBase * 1.7, py); ctx.lineTo(px + rBase * 1.7, py); ctx.stroke();
+        for (const q of pts) {
+          ctx.fillStyle = rgba(hexToRgb(D.STAR_CLASSES[q.cls].color), 0.08);
+          ctx.beginPath(); ctx.arc(q.x, q.y, rBase * 1.8, 0, 6.2832); ctx.fill();
         }
         ctx.globalCompositeOperation = 'source-over';
+        for (const q of pts) {
+          ctx.fillStyle = D.STAR_CLASSES[q.cls].color;
+          ctx.beginPath(); ctx.arc(q.x, q.y, rBase, 0, 6.2832); ctx.fill();
+        }
       }
     }
 
@@ -596,16 +584,6 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, view.w, view.h);
 
-    // далёкие звёзды на фоне, чтобы гекс не выглядел пустым
-    const seedBg = hexIdx * 104729;
-    for (let i = 0; i < 90; i++) {
-      const a = (seedBg + i * 2.399) % 6.2832;
-      const rr = 40 + ((seedBg + i * 37) % 1000) / 1000 * Math.max(view.w, view.h) * 0.7;
-      const x = view.w / 2 + Math.cos(a) * rr;
-      const y = view.h / 2 + Math.sin(a) * rr;
-      ctx.fillStyle = 'rgba(200,220,255,' + (0.05 + (i % 5) * 0.05) + ')';
-      ctx.beginPath(); ctx.arc(x, y, 0.6 + (i % 3) * 0.4, 0, 6.2832); ctx.fill();
-    }
     for (let q = -HEX_VIEW_RINGS; q <= HEX_VIEW_RINGS; q++) {
       for (let r = -HEX_VIEW_RINGS; r <= HEX_VIEW_RINGS; r++) {
         if (Math.abs(q + r) > HEX_VIEW_RINGS) continue;
@@ -778,8 +756,9 @@
   // ---------- Звёздные спрайты и планеты ----------
   const starSpriteCache = new Map();
 
-  function starSprite(color) {
-    if (starSpriteCache.has(color)) return starSpriteCache.get(color);
+  function starSprite(color, withRays) {
+    const key = color + (withRays === false ? '|n' : '|r');
+    if (starSpriteCache.has(key)) return starSpriteCache.get(key);
     const SZ = 48;
     const cv = document.createElement('canvas');
     cv.width = SZ; cv.height = SZ;
@@ -794,27 +773,29 @@
     c.fillStyle = g;
     c.fillRect(0, 0, SZ, SZ);
 
-    const ray = (dx, dy, len, w) => {
-      const px = -dy, py = dx;
-      c.beginPath();
-      c.moveTo(cx + px * w, cy + py * w);
-      c.lineTo(cx + dx * len, cy + dy * len);
-      c.lineTo(cx - px * w, cy - py * w);
-      c.closePath();
-      c.fill();
-    };
+    if (withRays !== false) {
+      const ray = (dx, dy, len, w) => {
+        const px = -dy, py = dx;
+        c.beginPath();
+        c.moveTo(cx + px * w, cy + py * w);
+        c.lineTo(cx + dx * len, cy + dy * len);
+        c.lineTo(cx - px * w, cy - py * w);
+        c.closePath();
+        c.fill();
+      };
 
-    c.fillStyle = rgba(col, 0.8);
-    ray(0, -1, SZ * 0.47, SZ * 0.05);
-    ray(0, 1, SZ * 0.47, SZ * 0.05);
-    c.fillStyle = rgba(col, 0.6);
-    ray(1, 0, SZ * 0.26, SZ * 0.045);
-    ray(-1, 0, SZ * 0.26, SZ * 0.045);
+      c.fillStyle = rgba(col, 0.8);
+      ray(0, -1, SZ * 0.47, SZ * 0.05);
+      ray(0, 1, SZ * 0.47, SZ * 0.05);
+      c.fillStyle = rgba(col, 0.6);
+      ray(1, 0, SZ * 0.26, SZ * 0.045);
+      ray(-1, 0, SZ * 0.26, SZ * 0.045);
+    }
 
     c.fillStyle = '#ffffff';
     c.beginPath(); c.arc(cx, cy, SZ * 0.05, 0, 6.2832); c.fill();
 
-    starSpriteCache.set(color, cv);
+    starSpriteCache.set(key, cv);
     return cv;
   }
 
@@ -1066,6 +1047,9 @@
         '<button class="big ghost" data-act="force" data-pid="' + pid + '">Захватить силой</button>';
     }
 
+    const habOk = GM.habitableForRace(state.player.race, p);
+    const habWhy = habOk ? '' : GM.habitabilityWhy(state.player.race, p);
+
     const html = '<h2>' + p.name + (p.isDwarf ? ' <span class="muted small">карликовая</span>' : '') + '</h2>' +
       '<div class="sub">' + p.typeName + ' · ' + star.name + '</div>' +
       '<div class="block">' +
@@ -1074,7 +1058,9 @@
       '<div class="kv"><span class="muted">Масса</span><b>' + fmt(p.mass) + ' т</b></div>' +
       '<div class="kv"><span class="muted">Осталось в недрах</span><b>' + fmt((state.colonies.get(pid) || p).massLeft) + ' т</b></div>' +
       '<div class="kv"><span class="muted">Орбита</span><b>' + p.distance.toFixed(2) + ' а.е.</b></div>' +
-      '<div class="kv"><span class="muted">Пригодность</span><b>' + Math.round(p.hab * 100) + '%</b></div>' +
+      '<div class="kv"><span class="muted">Пригодность</span><b class="' + (habOk ? '' : 'neg') + '">' +
+        (habOk ? Math.round(p.hab * 100) + '%' : '0%') + '</b></div>' +
+      (habOk ? '' : '<div class="kv"><span class="muted">Жизнь</span><b class="neg">' + habWhy + '</b></div>') +
       '<div class="kv"><span class="muted">Статус</span><b>' + status + '</b></div>' +
       '</div>' +
       '<h3>Действия</h3>' + actions + hint;
@@ -1776,8 +1762,8 @@
 
   function newGameFlow(seed) {
     const s = GM.createGame(seed);
-    GM.startGame(s, { bots: 100 });
     s.player.race = { env: pendingRace.env, size: pendingRace.size };
+    GM.startGame(s, { bots: 100 });
     s.speed = 1;
 
     // варианты старта: своя колония + три фракции ИИ
@@ -1849,7 +1835,8 @@
       const st = g.getStar(si);
       if (!st.planets.length) continue;
       const p = st.planets[Math.floor(Math.random() * st.planets.length)];
-      if (p.hab < 0.7 || s.owners.has(p.id) || taken.has(p.id)) continue;
+      if (s.owners.has(p.id) || taken.has(p.id)) continue;
+      if (!GM.habitableForRace(s.player.race, p)) continue;
       taken.add(p.id);
       out.push(p);
     }

@@ -103,7 +103,7 @@
   }
 
   // ---------- Поиск свободной планеты ----------
-  function suitablePlanet(state, minHab) {
+  function suitablePlanet(state, minHab, race) {
     const g = state.galaxy;
     for (let attempt = 0; attempt < 4000; attempt++) {
       const starIdx = Math.floor(Math.random() * g.totalStars);
@@ -112,6 +112,7 @@
       const p = star.planets[Math.floor(Math.random() * star.planets.length)];
       if (p.hab < minHab) continue;
       if (state.owners.has(p.id)) continue;
+      if (race && !habitableForRace(race, p)) continue;
       return p;
     }
     return null;
@@ -159,12 +160,12 @@
     opts = opts || {};
     // стартовая колония игрока
     if (opts.playerHome !== false) {
-      const home = suitablePlanet(state, 0.7);
+      const home = suitablePlanet(state, 0.15, state.player.race);
       if (home) foundPlayerHome(state, home);
     }
     // колонии ботов
     for (const bot of state.bots) {
-      const p = suitablePlanet(state, 0.45);
+      const p = suitablePlanet(state, 0.15, { env: 'land', size: 'medium' });
       if (!p) continue;
       makeColony(state, p, bot.id, 3500, {
         habitat: 3, mine: 1, farm: 1, well: 1, power: 1
@@ -253,6 +254,38 @@
 
   function planetHas(planet, key) {
     return !!(planet.deposits && planet.deposits[key]);
+  }
+
+  // ---------- Пригодность для жизни ----------
+  const HAB_TEMP_MIN = 100;
+  const HAB_TEMP_MAX = 200;
+
+  function habitableForRace(race, planet) {
+    if (!planet) return false;
+    if (planet.temperature < HAB_TEMP_MIN || planet.temperature > HAB_TEMP_MAX) return false;
+    const env = (race && race.env) || 'land';
+    const size = (race && race.size) || 'medium';
+    if (planet.typeKey === 'continental') return true;           // материки — для всех
+    if (planet.typeKey === 'ocean') return env === 'water';      // океаны — только водным
+    if (planet.typeKey === 'desert') {                           // пустыни — малым наземным
+      return env === 'land' && size === 'small' && planetHas(planet, 'water');
+    }
+    return false;
+  }
+
+  function habitabilityWhy(race, planet) {
+    if (planet.temperature < HAB_TEMP_MIN || planet.temperature > HAB_TEMP_MAX) {
+      return 'Температура ' + planet.temperature + ' °C — нужна ' + HAB_TEMP_MIN + '…' + HAB_TEMP_MAX + ' °C';
+    }
+    const env = (race && race.env) || 'land';
+    const size = (race && race.size) || 'medium';
+    if (planet.typeKey === 'desert') {
+      if (!planetHas(planet, 'water')) return 'Пустыня без воды — жизнь невозможна';
+      if (!(env === 'land' && size === 'small')) return 'Пустыни годятся только малым наземным';
+    }
+    if (planet.typeKey === 'ocean' && env !== 'water') return 'Океаны годятся только водным';
+    if (planet.typeKey !== 'continental') return 'Тип планеты не подходит для жизни';
+    return 'Планета непригодна';
   }
 
   // ---------- Экономика ----------
@@ -531,12 +564,16 @@
   }
 
   function canColonize(state, planet) {
-    if (!hasTech(state, 'colony')) return { ok: false, why: 'Нужна технология «Колонизация»' };
-    const hasPort = playerColonies(state).some(c => (c.buildings.spaceport || 0) > 0);
-    if (!hasPort) return { ok: false, why: 'Нужен космопорт' };
+    if (!planet) return { ok: false, why: 'Планета не найдена' };
     if (planet.hab < 0.15) return { ok: false, why: 'Планета непригодна для колонии' };
     if (state.owners.has(planet.id)) return { ok: false, why: 'Планета уже занята' };
     if (state.expeditions.some(e => e.planetId === planet.id)) return { ok: false, why: 'Туда уже летит экспедиция' };
+    if (!habitableForRace(state.player.race, planet)) {
+      return { ok: false, why: habitabilityWhy(state.player.race, planet) };
+    }
+    if (!hasTech(state, 'colony')) return { ok: false, why: 'Нужна технология «Колонизация»' };
+    const hasPort = playerColonies(state).some(c => (c.buildings.spaceport || 0) > 0);
+    if (!hasPort) return { ok: false, why: 'Нужен космопорт' };
     const cf = colonizeFactor(state, planet);
     const cost = { money: Math.round(600 / cf), steel: Math.round(120 / cf), food: Math.round(200 / cf) };
     for (const k in cost) if ((state.player.res[k] || 0) < cost[k]) {
@@ -692,7 +729,8 @@
       const star = state.galaxy.getStar(stars[Math.floor(Math.random() * stars.length)]);
       if (!star.planets.length) continue;
       const p = star.planets[Math.floor(Math.random() * star.planets.length)];
-      if (state.owners.has(p.id) || p.hab < 0.2) continue;
+      if (state.owners.has(p.id)) continue;
+      if (!habitableForRace({ env: 'land', size: 'medium' }, p)) continue;
       makeColony(state, p, bot.id, 2500, { habitat: 2, mine: 1, farm: 1, power: 1 });
     }
   }
@@ -862,7 +900,8 @@
     colonyAt, ownerOf, factionName, factionColor, relation, changeRelation,
     playerColonies, scoreOf, playerStats, netRates, incomeRates,
     planetOf, starHexIndex, housingOf, totalJobs, storageCap,
-    hasTech, fmt, pushLog, clamp, raceOf, colonizeFactor
+    hasTech, fmt, pushLog, clamp, raceOf, colonizeFactor,
+    habitableForRace, habitabilityWhy
   };
 
   if (typeof module === 'object' && module.exports) module.exports = API;

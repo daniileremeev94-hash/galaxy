@@ -310,7 +310,7 @@
     const planetCache = new Map();
 
     const RAW_POOL = {
-      desert:      ['iron', 'copper', 'sand', 'sulfur', 'tungsten', 'gold', 'silver', 'uranium'],
+      desert:      ['iron', 'copper', 'sand', 'sulfur', 'tungsten', 'gold', 'silver', 'uranium', 'water'],
       continental: ['wood', 'water', 'iron', 'coal', 'oil', 'stone', 'copper', 'zinc'],
       ocean:       ['water', 'hydrogen', 'oxygen', 'oil', 'salt'],
       metal:       ['iron', 'copper', 'aluminum', 'zinc', 'lead', 'tungsten', 'gold', 'silver', 'uranium'],
