@@ -1789,6 +1789,179 @@
     $('newGame').classList.remove('hidden');
   }
 
+  // ---------- Быстрый старт: выбор родной планеты ----------
+  const PLANET_COLORS = {
+    desert:      ['#f2c078', '#7a3d12'],
+    continental: ['#86e0a8', '#14607a'],
+    ocean:       ['#6fc8ff', '#0d3f86'],
+    metal:       ['#c9d2dd', '#4a5568'],
+    gasGiant:    ['#f4a6cd', '#6d2456'],
+    solidGiant:  ['#b9a8ff', '#372a7a']
+  };
+  const PLANET_ICONS = {
+    desert: '🏜', continental: '🌍', ocean: '🌊',
+    metal: '⚙️', gasGiant: '🪐', solidGiant: '🧊'
+  };
+  let quick = null;
+  let quickBusy = false;
+
+  function planetColors(p) {
+    return PLANET_COLORS[p.typeKey] || ['#9fb3c8', '#334155'];
+  }
+
+  // Несколько разных свободных планет, пригодных для колонии
+  function samplePlanets(s, count, used) {
+    const out = [];
+    const taken = new Set(used || []);
+    const g = s.galaxy;
+    let guard = 0;
+    while (out.length < count && guard++ < 12000) {
+      const si = Math.floor(Math.random() * g.totalStars);
+      const st = g.getStar(si);
+      if (!st.planets.length) continue;
+      const p = st.planets[Math.floor(Math.random() * st.planets.length)];
+      if (p.hab < 0.7 || s.owners.has(p.id) || taken.has(p.id)) continue;
+      taken.add(p.id);
+      out.push(p);
+    }
+    return out;
+  }
+
+  function rollQuickPlanets(count) {
+    if (!quick) return;
+    const need = Math.max(1, Math.min(3, count));
+    const picks = samplePlanets(quick.state, need, quick.used);
+    if (!picks.length) return;
+    picks.forEach(p => quick.used.add(p.id));
+    quick.offers = picks;
+    quick.selected = 0;
+    renderQuickCards();
+    $('worldStart').classList.remove('hidden');
+  }
+
+  function renderQuickCards() {
+    if (!quick) return;
+    const q = quick;
+    const n = q.offers.length;
+    $('wsSub').textContent = n >= 3
+      ? 'Предложено 3 планеты'
+      : n === 2
+        ? 'Осталось 2 планеты — выберите одну'
+        : 'Осталась 1 планета — можно сразу заселять';
+    $('wsReroll').disabled = n <= 1;
+    $('wsConfirm').disabled = q.selected < 0;
+
+    $('wsCards').innerHTML = q.offers.map((p, i) => {
+      const c = planetColors(p);
+      const st = q.state.galaxy.getStar(p.starIdx);
+      const dep = Object.keys(p.deposits)
+        .sort((a, b) => p.deposits[b] - p.deposits[a])
+        .slice(0, 2)
+        .map(k => {
+          const r = D.RES_BY_KEY[k];
+          return (r ? r.icon : '•') + ' ' + (r ? r.name : k);
+        }).join(' · ');
+      return '<button class="planet-card' + (i === q.selected ? ' on' : '') + '" data-i="' + i + '"' +
+        ' style="--p1:' + c[0] + ';--p2:' + c[1] + '">' +
+        '<div class="planet-orb"></div>' +
+        '<div class="p-name">' + p.name + '</div>' +
+        '<div class="p-type">' + (PLANET_ICONS[p.typeKey] || '') + ' ' + p.typeName + '</div>' +
+        '<div class="p-meta">' + st.name + ' · ' + Math.round(p.hab * 100) + '% пригодна</div>' +
+        '<div class="p-meta">' + p.temperature + ' °C</div>' +
+        '<div class="p-dep">' + dep + '</div>' +
+        '</button>';
+    }).join('');
+
+    $('wsCards').querySelectorAll('[data-i]').forEach(btn => {
+      btn.onclick = () => {
+        if (!quick) return;
+        quick.selected = Number(btn.dataset.i);
+        renderQuickCards();
+      };
+    });
+  }
+
+  function settleQuickPlanet(planet) {
+    if (!quick || !planet) return;
+    const q = quick;
+    const token = q.token = (q.token || 0) + 1;
+    const c = planetColors(planet);
+    const st = q.state.galaxy.getStar(planet.starIdx);
+
+    $('settleOrb').style.setProperty('--p1', c[0]);
+    $('settleOrb').style.setProperty('--p2', c[1]);
+    $('settleName').textContent = planet.name;
+    $('settleSub').textContent = planet.typeName + ' · ' + st.name + ' · ' + Math.round(planet.hab * 100) + '% пригодна';
+    $('settleStep').textContent = 'Сканирование поверхности…';
+    $('settleBar').style.width = '6%';
+
+    $('worldStart').classList.add('hidden');
+    $('settle').classList.remove('hidden');
+
+    const stages = [
+      { at: 650,  width: 38,  text: 'Высадка колонистов…' },
+      { at: 1450, width: 70,  text: 'Развёртывание куполов…' },
+      { at: 2250, width: 100, text: 'Колония основана!' }
+    ];
+    stages.forEach(s => setTimeout(() => {
+      if (token !== q.token) return;
+      $('settleBar').style.width = s.width + '%';
+      $('settleStep').textContent = s.text;
+    }, s.at));
+
+    setTimeout(() => {
+      if (token !== q.token) return;
+      GM.foundPlayerHome(q.state, planet);
+      $('settle').classList.add('hidden');
+      quick = null;
+      beginWorld(q.state);
+    }, 3050);
+  }
+
+  function startQuickWorld() {
+    if (quick || quickBusy) return;
+    quickBusy = true;
+    $('menu').classList.add('hidden');
+    const loading = $('loading');
+    if (loading) loading.classList.remove('hidden');
+
+    setTimeout(() => {
+      try {
+        const seed = Math.random().toString(36).slice(2, 10);
+        const s = GM.createGame(seed);
+        GM.startGame(s, { bots: 100, playerHome: false });
+        s.player.race = { env: pendingRace.env, size: pendingRace.size };
+        s.speed = 1;
+        quick = { state: s, offers: [], selected: -1, used: new Set(), token: 0 };
+        rollQuickPlanets(3);
+      } catch (err) {
+        console.error(err);
+        toast('Не удалось создать мир');
+        $('menu').classList.remove('hidden');
+      } finally {
+        quickBusy = false;
+        if (loading) loading.classList.add('hidden');
+      }
+    }, 40);
+  }
+
+  $('wsConfirm').onclick = () => {
+    if (!quick || quick.selected < 0) return;
+    settleQuickPlanet(quick.offers[quick.selected]);
+  };
+
+  $('wsReroll').onclick = () => {
+    if (!quick || quick.offers.length <= 1) return;
+    rollQuickPlanets(quick.offers.length - 1);
+  };
+
+  $('wsSkip').onclick = () => {
+    if (!quick) return;
+    let p = samplePlanets(quick.state, 1, quick.used)[0];
+    if (!p) p = samplePlanets(quick.state, 1, new Set())[0];
+    if (p) settleQuickPlanet(p);
+  };
+
   // ---------- Меню ----------
   $('menuPlay').onclick = () => {
     const s = loadGame();
@@ -1796,8 +1969,7 @@
       userMovedMap = true;
       beginWorld(s);
     } else {
-      $('menu').classList.add('hidden');
-      showNewGame();
+      startQuickWorld();
     }
   };
 

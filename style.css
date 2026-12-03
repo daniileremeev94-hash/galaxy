@@ -629,6 +629,196 @@ td.bad { color: var(--bad); }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ---------- Быстрый старт: выбор родной планеты ---------- */
+.world-start,
+.settle {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  overflow: auto;
+  background: radial-gradient(1200px 700px at 50% 30%, #101a33 0%, #070a12 55%, #04050a 100%);
+}
+.world-start.hidden,
+.settle.hidden { display: none; }
+
+.ws-inner {
+  width: min(900px, 100%);
+  text-align: center;
+}
+.ws-title {
+  font-size: clamp(18px, 3.2vw, 26px);
+  letter-spacing: 1px;
+  color: #d9ecff;
+  text-shadow: 0 0 26px rgba(86, 216, 255, 0.3);
+}
+.ws-sub { color: var(--muted); font-size: 12px; margin: 6px 0 16px; }
+.ws-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 260px));
+  justify-content: center;
+  gap: 12px;
+}
+
+.planet-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 12px 14px;
+  font: inherit;
+  color: var(--text);
+  text-align: center;
+  background: #080d18;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s, background 0.15s;
+}
+.planet-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(86, 216, 255, 0.45);
+  background: #0b1322;
+}
+.planet-card.on {
+  border-color: var(--accent);
+  background: rgba(86, 216, 255, 0.06);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 26px -8px var(--accent);
+}
+.planet-orb {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  margin-bottom: 4px;
+  background:
+    radial-gradient(circle at 30% 26%, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 34%),
+    radial-gradient(circle at 66% 72%, rgba(0,0,0,0.45), transparent 60%),
+    radial-gradient(circle at 38% 34%, var(--p1) 0%, var(--p2) 70%, #02030a 100%);
+  box-shadow: inset -10px -12px 22px rgba(0,0,0,0.55), 0 0 28px -8px var(--p1);
+  flex: 0 0 auto;
+}
+.planet-orb::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 132%;
+  height: 32%;
+  transform: translate(-50%, -50%) rotate(-18deg);
+  border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 50%;
+}
+.p-name { font-size: 15px; font-weight: 600; color: #e7f3ff; }
+.p-type { font-size: 11px; color: var(--muted); }
+.p-meta { font-size: 10px; color: #6f87a8; }
+.p-dep {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--warn);
+  line-height: 1.35;
+}
+.ws-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ws-actions .big { padding: 10px 18px; }
+.ws-hint { margin-top: 10px; font-size: 10px; color: #4d5a72; }
+
+/* ---------- Анимация заселения ---------- */
+.settle-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: min(460px, 100%);
+  text-align: center;
+}
+.settle-space {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+.settle-orb {
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 26%, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 34%),
+    radial-gradient(circle at 66% 72%, rgba(0,0,0,0.45), transparent 60%),
+    radial-gradient(circle at 38% 34%, var(--p1) 0%, var(--p2) 70%, #02030a 100%);
+  box-shadow: inset -12px -14px 26px rgba(0,0,0,0.55), 0 0 38px -6px var(--p1);
+  animation: settlePulse 2.4s ease-in-out infinite;
+}
+.settle-ring {
+  position: absolute;
+  inset: 8px;
+  border: 1px solid rgba(86, 216, 255, 0.25);
+  border-radius: 50%;
+  animation: settleSpin 8s linear infinite;
+}
+.settle-ring::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -3px;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: #cfe9ff;
+  box-shadow: 0 0 10px var(--accent);
+}
+.settle-ship {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  font-size: 26px;
+  animation: settleFly 2.6s ease-in forwards;
+}
+.settle-title { font-size: 18px; color: #d9ecff; letter-spacing: 1px; }
+.settle-name { font-size: 16px; font-weight: 600; color: #e7f3ff; }
+.settle-sub { font-size: 11px; color: var(--muted); }
+.settle-step { font-size: 11px; color: #8fb8d8; min-height: 16px; margin-top: 2px; }
+.settle-bar {
+  width: min(300px, 80vw);
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: rgba(120, 170, 255, 0.12);
+  overflow: hidden;
+}
+.settle-bar i {
+  display: block;
+  width: 6%;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), #7a9bff, #b985ff);
+  transition: width 0.6s ease;
+}
+
+@keyframes settlePulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+@keyframes settleSpin { to { transform: rotate(360deg); } }
+@keyframes settleFly {
+  0% { transform: translate(22px, -8px) rotate(-20deg) scale(0.8); opacity: 0; }
+  15% { opacity: 1; }
+  70% { transform: translate(-32px, 62px) rotate(-10deg) scale(0.7); opacity: 1; }
+  100% { transform: translate(-42px, 84px) rotate(-10deg) scale(0.3); opacity: 0; }
+}
+
 /* ---------- Мобильные ---------- */
 @media (max-width: 820px) {
   #hud { gap: 6px; padding: 6px 8px; }

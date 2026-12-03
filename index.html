@@ -90,6 +90,37 @@
   </div>
 </div>
 
+<!-- Быстрый старт: выбор родной планеты -->
+<div id="worldStart" class="world-start hidden">
+  <div class="ws-inner">
+    <div class="ws-title">Выберите родную планету</div>
+    <div class="ws-sub" id="wsSub">Предложено 3 планеты</div>
+    <div class="ws-cards" id="wsCards"></div>
+    <div class="ws-actions">
+      <button class="big ghost" id="wsSkip">Пропустить</button>
+      <button class="big ghost" id="wsReroll">🎲 Поменять</button>
+      <button class="big" id="wsConfirm">Заселить</button>
+    </div>
+    <div class="ws-hint">«Пропустить» — игра выдаст одну случайную планету</div>
+  </div>
+</div>
+
+<!-- Анимация заселения -->
+<div id="settle" class="settle hidden">
+  <div class="settle-card">
+    <div class="settle-space">
+      <div class="settle-ring"></div>
+      <div class="settle-orb" id="settleOrb"></div>
+      <div class="settle-ship">🚀</div>
+    </div>
+    <div class="settle-title">Заселение планеты</div>
+    <div class="settle-name" id="settleName">—</div>
+    <div class="settle-sub" id="settleSub"></div>
+    <div class="settle-step" id="settleStep">Сканирование поверхности…</div>
+    <div class="settle-bar"><i id="settleBar"></i></div>
+  </div>
+</div>
+
 <!-- Общее модальное окно -->
 <div id="modal" class="modal hidden">
   <div class="modal-inner">

@@ -122,7 +122,7 @@
     opts = opts || {};
     const bots = opts.bots == null ? 100 : opts.bots;
     makeBots(state, bots);
-    seedOwners(state);
+    seedOwners(state, { playerHome: opts.playerHome !== false });
     return state;
   }
 
@@ -155,26 +155,12 @@
     });
   }
 
-  function seedOwners(state) {
+  function seedOwners(state, opts) {
+    opts = opts || {};
     // стартовая колония игрока
-    const home = suitablePlanet(state, 0.7);
-    if (home) {
-      home.hab = Math.max(home.hab, 0.9);
-      // гарантируем стартовые ресурсы в недрах
-      const dep = { coal: 1.0, iron: 1.15, stone: 1.0, water: 1.15, wood: 0.9, copper: 0.8, oil: 0.7, aluminum: 0.7 };
-      for (const k in home.deposits) if (!(k in dep)) dep[k] = home.deposits[k];
-      home.deposits = dep;
-      makeColony(state, home, 0, 600, {
-        habitat: 2, mine: 1, well: 1, farm: 1
-      });
-      state.player.homePlanet = home.id;
-      pushLog(state, 'Племя основало поселение. Сид: ' + state.seed, 'info');
-      state.advice.push({
-        day: 1,
-        text: 'Племя только начинает: есть хижины, собиратели, колодец и поле. Постройте «Хижину знаний», чтобы пошли исследования.',
-        impact: 'Без знаний нельзя дойти до металлургии и космоса.',
-        type: 'advice'
-      });
+    if (opts.playerHome !== false) {
+      const home = suitablePlanet(state, 0.7);
+      if (home) foundPlayerHome(state, home);
     }
     // колонии ботов
     for (const bot of state.bots) {
@@ -185,6 +171,28 @@
       });
       bot.nextExpand = 8 + Math.random() * 10;
     }
+  }
+
+  // Основать родную колонию на выбранной планете (после выбора игрока)
+  function foundPlayerHome(state, planet) {
+    if (!planet || state.owners.has(planet.id)) return null;
+    planet.hab = Math.max(planet.hab, 0.9);
+    // гарантируем стартовые ресурсы в недрах
+    const dep = { coal: 1.0, iron: 1.15, stone: 1.0, water: 1.15, wood: 0.9, copper: 0.8, oil: 0.7, aluminum: 0.7 };
+    for (const k in planet.deposits) if (!(k in dep)) dep[k] = planet.deposits[k];
+    planet.deposits = dep;
+    const col = makeColony(state, planet, 0, 600, {
+      habitat: 2, mine: 1, well: 1, farm: 1
+    });
+    state.player.homePlanet = planet.id;
+    pushLog(state, 'Племя основало поселение на ' + planet.name + '. Сид: ' + state.seed, 'info');
+    state.advice.push({
+      day: 1,
+      text: 'Племя только начинает: есть хижины, собиратели, колодец и поле. Постройте «Хижину знаний», чтобы пошли исследования.',
+      impact: 'Без знаний нельзя дойти до металлургии и космоса.',
+      type: 'advice'
+    });
+    return col;
   }
 
   // ---------- Доступ к данным ----------
@@ -848,6 +856,7 @@
 
   const API = {
     createGame, startGame, advance, serialize, deserialize,
+    foundPlayerHome,
     build, colonize, canColonize, canBuild, buyTech,
     requestPermission, forceCapture,
     colonyAt, ownerOf, factionName, factionColor, relation, changeRelation,
