@@ -291,7 +291,7 @@
     o.fillRect(-W, -W, W * 2, W * 2);
     o.restore();
 
-    // ---- звёзды: компактные цветные точки, без больших ореолов ----
+    // ---- звёзды: прежний вид ----
     const near = make();
     const nctx = near.getContext('2d');
     nctx.globalCompositeOperation = 'lighter';
@@ -312,16 +312,11 @@
 
         const bright = Math.min(1, CLASS_BRIGHT[cls] * fade * 1.15);
         const col = D.STAR_CLASSES[cls].color;
-        const rr = 1.1 + bright * 0.8;
 
-        nctx.globalAlpha = 0.65 + bright * 0.35;
-        nctx.fillStyle = col;
-        nctx.beginPath(); nctx.arc(pt.x, pt.y, rr, 0, 6.2832); nctx.fill();
-        if (bright > 0.25) {
-          nctx.globalAlpha = 0.8;
-          nctx.fillStyle = 'rgba(255,255,255,0.75)';
-          nctx.beginPath(); nctx.arc(pt.x, pt.y, Math.max(0.3, rr * 0.35), 0, 6.2832); nctx.fill();
-        }
+        const sp = starSprite(col, false);
+        const sz = 2.4 + CLASS_SIZE[cls] * 1.6 + bright * 0.8;
+        nctx.globalAlpha = 0.55 + bright * 0.4;
+        nctx.drawImage(sp, pt.x - sz / 2, pt.y - sz / 2, sz, sz);
         nctx.globalAlpha = 1;
       }
     }
@@ -486,8 +481,7 @@
         const cnt = galaxy.hexStars[i];
         if (!cnt) continue;
         const s0 = galaxy.starStart[i];
-        const rPix = cnt === 1 ? 2.3 : 1.6;
-        const rBase = rPix / Math.max(0.35, view.zoom);
+        const rBase = cnt === 1 ? 1.15 : 0.8;
         const pts = [];
 
         // лёгкий детерминированный разброс, чтобы звёзды не стояли по сетке
@@ -496,6 +490,12 @@
           pts.push({ x: pt.x, y: pt.y, cls: galaxy.starClass[s0 + kk] });
         }
 
+        ctx.globalCompositeOperation = 'lighter';
+        for (const q of pts) {
+          ctx.fillStyle = rgba(hexToRgb(D.STAR_CLASSES[q.cls].color), 0.08);
+          ctx.beginPath(); ctx.arc(q.x, q.y, rBase * 1.8, 0, 6.2832); ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'source-over';
         for (const q of pts) {
           ctx.fillStyle = D.STAR_CLASSES[q.cls].color;
           ctx.beginPath(); ctx.arc(q.x, q.y, rBase, 0, 6.2832); ctx.fill();
@@ -568,7 +568,6 @@
     ctx.translate(-view.camX, -view.camY);
     if (view.zoom >= DETAIL_ZOOM) drawDetail();
     else drawOverview();
-    drawOwners();
     if (view.zoom < DETAIL_ZOOM) drawSelection();
     ctx.restore();
   }
