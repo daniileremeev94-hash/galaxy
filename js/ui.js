@@ -1956,6 +1956,21 @@
     }, 40);
   }
 
+  // Админ-тест: всегда новый мир с нуля, сохранение сбрасывается
+  function startAdminWorld() {
+    if (quickBusy) return;
+    if (quick) { quick.token++; quick = null; }
+    $('worldStart').classList.add('hidden');
+    $('settle').classList.add('hidden');
+    closeModal();
+    closePanel();
+    try { localStorage.removeItem(CFG.SAVE_KEY); } catch (err) {}
+    state = null;
+    galaxy = null;
+    $('menu').classList.add('hidden');
+    startQuickWorld();
+  }
+
   $('wsConfirm').onclick = () => {
     if (!quick || quick.selected < 0) return;
     settleQuickPlanet(quick.offers[quick.selected]);
@@ -1988,6 +2003,8 @@
     $('menu').classList.add('hidden');
     showNewGame();
   };
+
+  $('menuAdmin').onclick = startAdminWorld;
 
   $('menuHow').onclick = showHow;
 
@@ -2327,6 +2344,11 @@
   if (params.get('newgame') === '1') {
     $('menu').classList.add('hidden');
     showNewGame();
+  }
+
+  // ?admin=1 — каждый запуск с нуля: сброс сохранения и выбор планеты
+  if (params.get('admin') === '1' || params.get('fresh') === '1') {
+    startAdminWorld();
   }
 
   if (state && params.has('modal')) {
