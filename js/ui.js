@@ -590,51 +590,190 @@
     return { x: cx + R * SQRT3 * (q + r / 2), y: cy + R * 1.5 * r };
   }
 
-  // Отдельный вид чёрной дыры: ядро в центре, кольца, без звёзд и квадратов
+  // Чёрная дыра видна только в центральном гексе.
+  // Кольца 1–2 — пустота, кольцо 3 — пустой космос.
   function drawBlackHoleView(cx, cy, R, ring) {
-    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 5);
-    glow.addColorStop(0, 'rgba(80,30,150,0.30)');
-    glow.addColorStop(0.55, 'rgba(35,10,70,0.16)');
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, view.w, view.h);
+    const label = text => {
+      ctx.fillStyle = 'rgba(190,170,245,0.8)';
+      ctx.font = '13px "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, cx, cy + R * 4.2 + 24);
+      ctx.textAlign = 'left';
+    };
 
-    // аккреционный диск
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-0.35);
-    ctx.scale(1, 0.3);
-    const disc = ctx.createRadialGradient(0, 0, R * 0.8, 0, 0, R * 4);
-    disc.addColorStop(0, 'rgba(255,200,120,0.8)');
-    disc.addColorStop(0.35, 'rgba(255,120,60,0.4)');
-    disc.addColorStop(1, 'rgba(120,40,160,0)');
-    ctx.fillStyle = disc;
-    ctx.beginPath(); ctx.arc(0, 0, R * 4, 0, 6.2832); ctx.fill();
-    ctx.restore();
+    if (ring === 0) {
+      const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 5);
+      glow.addColorStop(0, 'rgba(80,30,150,0.30)');
+      glow.addColorStop(0.55, 'rgba(35,10,70,0.16)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, view.w, view.h);
 
-    const radii = [R * 0.9, R * 1.9, R * 2.9, R * 3.9];
-    for (let i = 0; i < 4; i++) {
-      const active = i === ring;
-      ctx.strokeStyle = active ? 'rgba(255,200,120,0.95)' : 'rgba(140,100,255,' + (0.30 - i * 0.06) + ')';
-      ctx.lineWidth = active ? 2.4 : 1;
-      ctx.setLineDash(active ? [7, 7] : []);
-      ctx.beginPath(); ctx.arc(cx, cy, radii[i], 0, 6.2832); ctx.stroke();
+      // аккреционный диск
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.35);
+      ctx.scale(1, 0.3);
+      const disc = ctx.createRadialGradient(0, 0, R * 0.8, 0, 0, R * 4);
+      disc.addColorStop(0, 'rgba(255,200,120,0.85)');
+      disc.addColorStop(0.35, 'rgba(255,120,60,0.42)');
+      disc.addColorStop(1, 'rgba(120,40,160,0)');
+      ctx.fillStyle = disc;
+      ctx.beginPath(); ctx.arc(0, 0, R * 4, 0, 6.2832); ctx.fill();
+      ctx.restore();
+
+      // ядро
+      ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.5, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,220,170,0.95)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.6, 0, 6.2832); ctx.stroke();
+      label('Ядро');
+      return;
     }
-    ctx.setLineDash([]);
 
-    // ядро
-    ctx.fillStyle = '#000';
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.45, 0, 6.2832); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,220,170,0.95)';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, 0, 6.2832); ctx.stroke();
+    if (ring <= 2) {
+      const voidG = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 4.5);
+      voidG.addColorStop(0, 'rgba(24,8,48,0.55)');
+      voidG.addColorStop(0.6, 'rgba(10,4,24,0.35)');
+      voidG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = voidG;
+      ctx.fillRect(0, 0, view.w, view.h);
+      label('Пустота');
+      return;
+    }
 
-    const names = ['Ядро', 'Кольцо 1 — всасывание', 'Кольцо 2 — всасывание', 'Кольцо 3 — орбитальная зона'];
-    ctx.fillStyle = 'rgba(200,180,255,0.85)';
-    ctx.font = '13px "Segoe UI", Roboto, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(names[ring] || '', cx, cy + radii[3] + 28);
-    ctx.textAlign = 'left';
+    // кольцо 3 — просто пустой космос
+    ctx.fillStyle = '#04050a';
+    ctx.fillRect(0, 0, view.w, view.h);
+    label('Пустой космос');
+  }
+
+  // Детерминированный ГПСЧ содержимого гекса
+  function hexRng(hexIdx, tag) {
+    return GEN.rngFor(galaxy.seed, tag, hexIdx);
+  }
+
+  function drawRock(x, y, r, rnd, small) {
+    const n = 6 + rnd.int(3);
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.2832;
+      const rr = r * (0.62 + rnd.next() * 0.55);
+      const px = x + Math.cos(a) * rr;
+      const py = y + Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.15, x, y, r);
+    if (small) {
+      g.addColorStop(0, 'rgba(205,184,145,0.95)');
+      g.addColorStop(1, 'rgba(96,78,55,0.95)');
+    } else {
+      g.addColorStop(0, 'rgba(226,206,170,0.98)');
+      g.addColorStop(0.55, 'rgba(150,126,92,0.98)');
+      g.addColorStop(1, 'rgba(58,44,30,0.98)');
+    }
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(25,18,12,0.65)';
+    ctx.lineWidth = Math.max(0.6, r * 0.08);
+    ctx.stroke();
+    if (!small) {
+      ctx.fillStyle = 'rgba(40,28,18,0.30)';
+      ctx.beginPath(); ctx.arc(x - r * 0.25, y - r * 0.15, r * 0.22, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + r * 0.3, y + r * 0.18, r * 0.13, 0, 6.2832); ctx.fill();
+    }
+  }
+
+  // Туманность: 1–4 сгустка газа, 1–2 пятна рассеянных материалов,
+  // 0–3 скопления мелких метеоритов.
+  function drawNebulaContent(hexIdx, cx, cy, R) {
+    const rnd = hexRng(hexIdx, 'nebula');
+    const gasCount = 1 + rnd.int(4);
+    const matCount = 1 + rnd.int(2);
+    const clusterCount = rnd.int(4);
+
+    const palette = [
+      [175, 135, 255], [120, 160, 255], [150, 110, 230], [110, 200, 220]
+    ];
+    for (let i = 0; i < gasCount; i++) {
+      const a = rnd.next() * 6.2832;
+      const rr = R * (0.2 + rnd.next() * 2.8);
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr * 0.9;
+      const rad = R * (0.85 + rnd.next() * 1.15);
+      const c = palette[rnd.int(palette.length)];
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.28)');
+      g.addColorStop(0.55, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.12)');
+      g.addColorStop(1, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.2832); ctx.fill();
+    }
+
+    for (let i = 0; i < matCount; i++) {
+      const a = rnd.next() * 6.2832;
+      const rr = R * (0.3 + rnd.next() * 2.6);
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr * 0.9;
+      const n = 9 + rnd.int(7);
+      for (let j = 0; j < n; j++) {
+        const ang = rnd.next() * 6.2832;
+        const dist = R * (0.1 + rnd.next() * 0.65);
+        ctx.fillStyle = j % 3 ? 'rgba(215,200,160,0.65)' : 'rgba(135,220,205,0.55)';
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 0.7 + rnd.next() * 1.2, 0, 6.2832);
+        ctx.fill();
+      }
+    }
+
+    for (let i = 0; i < clusterCount; i++) {
+      const a = rnd.next() * 6.2832;
+      const rr = R * (0.3 + rnd.next() * 2.6);
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr * 0.9;
+      const n = 3 + rnd.int(4);
+      for (let j = 0; j < n; j++) {
+        const ang = rnd.next() * 6.2832;
+        const dist = R * (0.06 + rnd.next() * 0.3);
+        drawRock(x + Math.cos(ang) * dist, y + Math.sin(ang) * dist, 1.8 + rnd.next() * 1.6, rnd, true);
+      }
+    }
+  }
+
+  // Метеоритное поле: 2–5 крупных метеоритов и мелкие группами
+  // по 1–3 штуки в 2–4 мини-гексах.
+  function drawMeteorContent(hexIdx, cx, cy, R) {
+    const rnd = hexRng(hexIdx, 'meteor');
+    const largeCount = 2 + rnd.int(4);
+    for (let i = 0; i < largeCount; i++) {
+      const a = rnd.next() * 6.2832;
+      const rr = R * (0.45 + rnd.next() * 2.7);
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr * 0.9;
+      drawRock(x, y, R * (0.22 + rnd.next() * 0.16), rnd, false);
+    }
+
+    const groups = 2 + rnd.int(3);
+    const used = new Set();
+    let placed = 0, guard = 0;
+    while (placed < groups && guard++ < 100) {
+      const q = rnd.int(9) - 4;
+      const r = rnd.int(9) - 4;
+      if (Math.abs(q + r) > 4) continue;
+      const key = q + ',' + r;
+      if (used.has(key)) continue;
+      used.add(key);
+      const p = axialToScreen(q, r, R, cx, cy);
+      const n = 1 + rnd.int(3);
+      for (let j = 0; j < n; j++) {
+        const ang = rnd.next() * 6.2832;
+        const dist = R * (0.05 + rnd.next() * 0.24);
+        drawRock(p.x + Math.cos(ang) * dist, p.y + Math.sin(ang) * dist, 3.0 + rnd.next() * 2.2, rnd, true);
+      }
+      placed++;
+    }
   }
 
   function drawHexView() {
@@ -689,40 +828,12 @@
     }
 
     if (kind === D.KIND.NEBULA) {
-      const seed = hexIdx * 7919;
-      for (let i = 0; i < 9; i++) {
-        const a = (seed + i * 2.1) % 6.2832;
-        const rr = R * (0.6 + ((seed + i * 17) % 100) / 100 * 3.4);
-        const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr * 0.9;
-        const rad = R * (0.9 + ((seed + i * 7) % 100) / 100 * 0.9);
-        const g2 = ctx.createRadialGradient(x, y, 0, x, y, rad);
-        g2.addColorStop(0, 'rgba(175,135,255,0.22)');
-        g2.addColorStop(0.6, 'rgba(110,80,220,0.10)');
-        g2.addColorStop(1, 'rgba(70,45,160,0)');
-        ctx.fillStyle = g2;
-        ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.2832); ctx.fill();
-      }
+      drawNebulaContent(hexIdx, cx, cy, R);
       return;
     }
 
     if (kind === D.KIND.METEOR) {
-      const seed = hexIdx * 3571;
-      for (let i = 0; i < 14; i++) {
-        const a = (seed + i * 1.7) % 6.2832;
-        const rr = R * 0.5 + ((seed + i * 23) % 100) / 100 * R * 3.6;
-        const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr * 0.85;
-        const s = 2 + ((seed + i * 11) % 5);
-        ctx.fillStyle = i % 3 ? 'rgba(185,165,140,0.8)' : 'rgba(140,120,100,0.75)';
-        ctx.beginPath();
-        ctx.moveTo(x - s, y);
-        ctx.lineTo(x - s * 0.4, y - s * 0.8);
-        ctx.lineTo(x + s * 0.6, y - s * 0.5);
-        ctx.lineTo(x + s, y + s * 0.2);
-        ctx.lineTo(x + s * 0.2, y + s * 0.8);
-        ctx.lineTo(x - s * 0.7, y + s * 0.5);
-        ctx.closePath();
-        ctx.fill();
-      }
+      drawMeteorContent(hexIdx, cx, cy, R);
       return;
     }
 
@@ -2095,19 +2206,10 @@
     if (!state || state.player.homePlanet == null) return;
     const p = GM.planetOf(state, state.player.homePlanet);
     if (!p) return;
-    const hex = GM.starHexIndex(galaxy, p.starIdx);
-    viewMode = 'global';
-    hexViewIdx = -1;
-    sysStarIdx = -1;
-    setViewBar();
-    if (hex >= 0) {
-      const c = GEN.hexCenter(hex % galaxy.cols, (hex / galaxy.cols) | 0, S);
-      view.camX = c.x; view.camY = c.y;
-      if (view.zoom < 3) view.zoom = 6;
-      clampCamera();
-    }
-    requestRender();
-    openColony(state.player.homePlanet);
+    hexViewIdx = GM.starHexIndex(galaxy, p.starIdx);
+    closePanel();
+    openSystem(p.starIdx);
+    toast('Родная планета — ' + p.name);
   };
   $('btnRace').onclick = () => state && showRace();
   $('btnHome').onclick = () => {
