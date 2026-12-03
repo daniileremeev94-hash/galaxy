@@ -363,6 +363,12 @@
   };
 
   function drawOverview() {
+    // buildOverview() выполняется отложенно: до него обзорных холстов ещё нет
+    if (!overviewBase || !overviewFar || !overviewNear) {
+      ctx.fillStyle = '#04050a';
+      ctx.fillRect(0, 0, view.w, view.h);
+      return;
+    }
     ctx.imageSmoothingEnabled = true;
     const z = view.zoom;
     ctx.drawImage(overviewBase, 0, 0, worldW, worldH);
@@ -1717,6 +1723,11 @@
     viewMode = 'global';
     hexViewIdx = -1;
     sysStarIdx = -1;
+    overviewBase = null;
+    overviewFar = null;
+    overviewNear = null;
+    const crash = $('crash');
+    if (crash) { crash.style.display = 'none'; crash.textContent = ''; }
     const ms = GEN.mapSize(galaxy.cols, galaxy.rows, S);
     worldW = ms.w; worldH = ms.h;
     planetHexCache = new Map();
