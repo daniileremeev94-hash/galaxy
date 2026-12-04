@@ -664,6 +664,18 @@
     return out;
   }
 
+  function lighten(col, t) {
+    return [
+      col[0] + (255 - col[0]) * t,
+      col[1] + (255 - col[1]) * t,
+      col[2] + (255 - col[2]) * t
+    ];
+  }
+
+  function darken(col, k) {
+    return [col[0] * k, col[1] * k, col[2] * k];
+  }
+
   // Чёрная дыра видна только в центральном гексе.
   // Кольца 1–2 — пустота, кольцо 3 — пустой космос.
   function drawBlackHoleView(cx, cy, R, ring) {
@@ -677,11 +689,11 @@
       ctx.fillStyle = glow;
       ctx.fillRect(-6000, -6000, 12000, 12000);
 
-      // аккреционный диск
+      // аккреционный диск — лежит в плоскости стола, поэтому поворачивается вместе с сеткой
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(-0.35);
-      ctx.scale(1, 0.3);
+      ctx.rotate(hexYaw - 0.35);
+      ctx.scale(1, 0.30 * (HEX_TILT / 0.62));
       const disc = ctx.createRadialGradient(0, 0, R * 0.8, 0, 0, R * 4);
       disc.addColorStop(0, 'rgba(255,200,120,0.85)');
       disc.addColorStop(0.35, 'rgba(255,120,60,0.42)');
@@ -690,13 +702,28 @@
       ctx.beginPath(); ctx.arc(0, 0, R * 4, 0, 6.2832); ctx.fill();
       ctx.restore();
 
-      // ядро
-      ctx.fillStyle = '#000';
-      ctx.beginPath(); ctx.arc(cx, cy, R * 0.5, 0, 6.2832); ctx.fill();
+      // ядро — объёмный чёрный шар с горячим лимбом
+      const coreR = R * 0.5;
+      const cg = ctx.createRadialGradient(cx - coreR * 0.35, cy - coreR * 0.35, coreR * 0.08, cx, cy, coreR * 1.05);
+      cg.addColorStop(0, 'rgba(30,14,44,0.95)');
+      cg.addColorStop(0.55, 'rgba(7,4,12,1)');
+      cg.addColorStop(1, 'rgba(0,0,0,1)');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, 6.2832); ctx.fill();
+
       ctx.strokeStyle = 'rgba(255,220,170,0.95)';
       ctx.lineWidth = 2.6;
-      ctx.beginPath(); ctx.arc(cx, cy, R * 0.6, 0, 6.2832); ctx.stroke();
-      label('Ядро');
+      ctx.beginPath(); ctx.arc(cx, cy, coreR * 1.06, 0, 6.2832); ctx.stroke();
+
+      ctx.globalCompositeOperation = 'lighter';
+      const lrg = ctx.createRadialGradient(cx, cy, coreR * 0.92, cx, cy, coreR * 1.9);
+      lrg.addColorStop(0, 'rgba(255,180,110,0.30)');
+      lrg.addColorStop(1, 'rgba(255,120,60,0)');
+      ctx.fillStyle = lrg;
+      ctx.beginPath(); ctx.arc(cx, cy, coreR * 1.9, 0, 6.2832); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+
+      label('Ядро · нажмите для карточки');
       return;
     }
 
@@ -727,31 +754,36 @@
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const a = i / n * 6.2832;
-      const rr = r * (0.62 + rnd.next() * 0.55);
+      const rr = r * (0.72 + rnd.next() * 0.36);
       const px = x + Math.cos(a) * rr;
       const py = y + Math.sin(a) * rr;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.15, x, y, r);
+    // объём: свет сверху-слева, тёмный лимб, яркий блик
+    const g = ctx.createRadialGradient(x - r * 0.42, y - r * 0.42, r * 0.05, x, y, r * 1.05);
     if (small) {
-      g.addColorStop(0, 'rgba(205,184,145,0.95)');
-      g.addColorStop(1, 'rgba(96,78,55,0.95)');
-    } else {
-      g.addColorStop(0, 'rgba(226,206,170,0.98)');
-      g.addColorStop(0.55, 'rgba(150,126,92,0.98)');
+      g.addColorStop(0, 'rgba(232,214,176,0.98)');
+      g.addColorStop(0.45, 'rgba(150,128,96,0.98)');
       g.addColorStop(1, 'rgba(58,44,30,0.98)');
+    } else {
+      g.addColorStop(0, 'rgba(238,222,188,1)');
+      g.addColorStop(0.30, 'rgba(196,170,130,1)');
+      g.addColorStop(0.62, 'rgba(126,104,74,1)');
+      g.addColorStop(1, 'rgba(40,30,20,1)');
     }
     ctx.fillStyle = g;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(25,18,12,0.65)';
-    ctx.lineWidth = Math.max(0.6, r * 0.08);
+    ctx.strokeStyle = 'rgba(20,14,9,0.55)';
+    ctx.lineWidth = Math.max(0.6, r * 0.06);
     ctx.stroke();
-    if (!small) {
-      ctx.fillStyle = 'rgba(40,28,18,0.30)';
-      ctx.beginPath(); ctx.arc(x - r * 0.25, y - r * 0.15, r * 0.22, 0, 6.2832); ctx.fill();
-      ctx.beginPath(); ctx.arc(x + r * 0.3, y + r * 0.18, r * 0.13, 0, 6.2832); ctx.fill();
-    }
+
+    // блик и кратеры
+    ctx.fillStyle = 'rgba(255,248,225,' + (small ? 0.30 : 0.38) + ')';
+    ctx.beginPath(); ctx.ellipse(x - r * 0.34, y - r * 0.36, r * 0.26, r * 0.17, -0.7, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(35,24,15,0.30)';
+    ctx.beginPath(); ctx.arc(x - r * 0.12, y + r * 0.05, r * 0.20, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + r * 0.30, y + r * 0.22, r * 0.12, 0, 6.2832); ctx.fill();
   }
 
   // Объекты гекса: газ, рассеянные материалы, метеориты.
@@ -855,9 +887,11 @@
   function drawGas(x, y, radius, rnd) {
     const palette = [[175, 135, 255], [120, 160, 255], [150, 110, 230], [110, 200, 220]];
     const c = palette[rnd.int(palette.length)];
-    const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
-    g.addColorStop(0, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.34)');
-    g.addColorStop(0.55, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.15)');
+    // объёмное облако: ядро смещено к свету, край темнее
+    const g = ctx.createRadialGradient(x - radius * 0.22, y - radius * 0.28, 0, x, y, radius);
+    g.addColorStop(0, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.42)');
+    g.addColorStop(0.35, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.22)');
+    g.addColorStop(0.75, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.07)');
     g.addColorStop(1, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, radius, 0, 6.2832); ctx.fill();
@@ -866,11 +900,11 @@
     for (let i = 0; i < 3; i++) {
       const a = rnd.next() * 6.2832;
       const d = radius * 0.35;
-      const x2 = x + Math.cos(a) * d;
-      const y2 = y + Math.sin(a) * d;
+      const x2 = x - radius * 0.15 + Math.cos(a) * d;
+      const y2 = y - radius * 0.2 + Math.sin(a) * d;
       const r2 = radius * (0.25 + rnd.next() * 0.25);
       const g2 = ctx.createRadialGradient(x2, y2, 0, x2, y2, r2);
-      g2.addColorStop(0, 'rgba(220,210,255,0.18)');
+      g2.addColorStop(0, 'rgba(230,222,255,0.20)');
       g2.addColorStop(1, 'rgba(150,130,255,0)');
       ctx.fillStyle = g2;
       ctx.beginPath(); ctx.arc(x2, y2, r2, 0, 6.2832); ctx.fill();
@@ -897,9 +931,11 @@
       const key = hexIdx + ':' + o.id;
       if (state.hexMined && state.hexMined[key]) continue;
       const cellP = axialToScreen(o.cell.q, o.cell.r, R, cx, cy);
-      const x = cellP.x + o.ox * R;
-      const y = cellP.y + o.oy * R;
-      const rr = o.r * R;
+      const wp = { x: cellP.x + o.ox * R, y: cellP.y + o.oy * R };
+      const sp = projectPoint(wp.x, wp.y, cx, cy);
+      const x = sp.x;
+      const y = sp.y;
+      const rr = o.r * R * hexZoom;
       const ornd = GEN.rngFor(galaxy.seed, 'objdraw', hexIdx, o.id);
       if (o.kind === 'gas') drawGas(x, y, rr, ornd);
       else if (o.kind === 'material') drawMaterial(x, y, rr, ornd);
@@ -979,29 +1015,30 @@
       ctx.stroke();
     }
 
+    ctx.restore();   // объекты ниже — в экранных координатах, чтобы шарики не плющились
+
     if (isHole) {
       drawBlackHoleView(cx, cy, R, ring);
-      ctx.restore();
       drawHexLabels(cx, cy);
       return;
     }
 
     if (kind === D.KIND.NEBULA || kind === D.KIND.METEOR) {
       drawHexObjects(hexIdx, cx, cy, R);
-      ctx.restore();
       drawHexLabels(cx, cy);
       return;
     }
 
-    // звёзды в мини-гексах
+    // звёзды в мини-гексах — рисуем сферами в экранных координатах
     const stars = galaxy.hexStarsList(hexIdx);
     const spots = [[0, 0], [2, 0], [-1, 2], [1, -2]];
     for (let i = 0; i < stars.length; i++) {
       const sIdx = stars[i];
       const star = galaxy.getStar(sIdx);
       const [q, r] = spots[i] || [0, 0];
-      const p = axialToScreen(q, r, R, cx, cy);
-      const sr = R * 0.22;
+      const w = axialToScreen(q, r, R, cx, cy);
+      const p = projectPoint(w.x, w.y, cx, cy);
+      const sr = R * 0.22 * hexZoom;
 
       const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, sr * 2.2);
       glow.addColorStop(0, 'rgba(255,255,255,0.20)');
@@ -1010,28 +1047,52 @@
       ctx.fillStyle = glow;
       ctx.beginPath(); ctx.arc(p.x, p.y, sr * 2.2, 0, 6.2832); ctx.fill();
 
-      ctx.fillStyle = star.color;
-      ctx.beginPath(); ctx.arc(p.x, p.y, sr, 0, 6.2832); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.beginPath(); ctx.arc(p.x - sr * 0.22, p.y - sr * 0.22, sr * 0.42, 0, 6.2832); ctx.fill();
+      const base = hexToRgb(star.color);
+      const hi = lighten(base, 0.55);
+      const lo = darken(base, 0.42);
 
-      // планеты на орбитах (декоративно)
+      // сфера: блик сверху-слева, тёмный лимб
+      const sg = ctx.createRadialGradient(p.x - sr * 0.40, p.y - sr * 0.42, sr * 0.05, p.x, p.y, sr * 1.05);
+      sg.addColorStop(0, rgba(hi, 1));
+      sg.addColorStop(0.42, rgba(base, 1));
+      sg.addColorStop(0.85, rgba(darken(base, 0.7), 1));
+      sg.addColorStop(1, rgba(lo, 1));
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, sr, 0, 6.2832); ctx.fill();
+
+      // мягкий лимб
+      ctx.strokeStyle = rgba(hi, 0.30);
+      ctx.lineWidth = Math.max(0.6, sr * 0.07);
+      ctx.beginPath(); ctx.arc(p.x, p.y, sr * 0.97, 0, 6.2832); ctx.stroke();
+
+      // блик
+      ctx.fillStyle = 'rgba(255,255,255,0.60)';
+      ctx.beginPath();
+      ctx.ellipse(p.x - sr * 0.33, p.y - sr * 0.36, sr * 0.26, sr * 0.16, -0.7, 0, 6.2832);
+      ctx.fill();
+
+      // планеты на орбитах — орбиты лежат в плоскости стола
       const n = star.planets.length;
+      const pr = Math.max(1.4, R * 0.040 * hexZoom);
       for (let k = 0; k < n; k++) {
-        const orbit = sr * 1.5 + (k / Math.max(1, n - 1)) * R * 0.62;
+        const orbit = sr / hexZoom * 1.5 + (k / Math.max(1, n - 1)) * R * 0.62;
         const speed = 0.35 / (1 + k * 0.18);
         const ang = animT * speed + k * 0.9;
-        const px = p.x + Math.cos(ang) * orbit;
-        const py = p.y + Math.sin(ang) * orbit * 0.82;
+        const pw = { x: w.x + Math.cos(ang) * orbit, y: w.y + Math.sin(ang) * orbit };
+        const pp = projectPoint(pw.x, pw.y, cx, cy);
         const owner = state.owners.get(star.planets[k].id);
-        ctx.fillStyle = owner === undefined ? '#8fa0b8' : GM.factionColor(state, owner);
-        ctx.beginPath(); ctx.arc(px, py, R * 0.045 + 1.5, 0, 6.2832); ctx.fill();
+        const pc = owner === undefined ? [143, 160, 184] : hexToRgb(GM.factionColor(state, owner));
+        const pg = ctx.createRadialGradient(pp.x - pr * 0.45, pp.y - pr * 0.45, pr * 0.08, pp.x, pp.y, pr);
+        pg.addColorStop(0, rgba(lighten(pc, 0.55), 1));
+        pg.addColorStop(0.6, rgba(pc, 1));
+        pg.addColorStop(1, rgba(darken(pc, 0.5), 1));
+        ctx.fillStyle = pg;
+        ctx.beginPath(); ctx.arc(pp.x, pp.y, pr, 0, 6.2832); ctx.fill();
       }
 
       hexStarHits.push({ x: p.x, y: p.y, r: sr * 2.2, starIdx: sIdx });
     }
 
-    ctx.restore();
     drawHexLabels(cx, cy);
   }
 
@@ -1534,6 +1595,28 @@
     openModal(html);
     const cv = $('inspectStar');
     if (cv) drawStarPreview(cv, st);
+  }
+
+  function openBlackHoleCard(hexIdx) {
+    const b = galaxy.bhIndex[hexIdx];
+    const info = (galaxy.bhInfo && galaxy.bhInfo[b]) || { name: 'Горизонт событий', mass: 5e6, radiusKm: 1.5e7 };
+    const ring = galaxy.bhRing[hexIdx];
+    const ringName = ring === 0 ? 'ядро' : (ring <= 2 ? 'зона всасывания' : 'орбитальная зона');
+    const col = hexIdx % galaxy.cols;
+    const row = (hexIdx / galaxy.cols) | 0;
+    const massMln = (info.mass / 1e6).toFixed(1).replace('.', ',');
+    const radMln = (info.radiusKm / 1e6).toFixed(1).replace('.', ',');
+
+    const html = '<h2>' + info.name + '</h2>' +
+      '<div class="sub">Чёрная дыра · ' + ringName + '</div>' +
+      '<div class="block">' +
+      '<div class="kv"><span class="muted">Масса</span><b>' + massMln + ' млн M☉</b></div>' +
+      '<div class="kv"><span class="muted">Радиус горизонта</span><b>' + radMln + ' млн км</b></div>' +
+      '<div class="kv"><span class="muted">Координаты</span><b>' + col + ':' + row + '</b></div>' +
+      '<div class="kv"><span class="muted">Сектор</span><b>' + ringName + '</b></div>' +
+      '</div>' +
+      '<div class="small muted" style="margin-top:8px">Кольца 1–2 уничтожают корабли, кольцо 3 — орбитальная зона для добычи тёмной материи.</div>';
+    openModal(html);
   }
 
   function openHexObject(hit) {
@@ -2795,12 +2878,22 @@
       } else if (viewMode === 'hex') {
         const hcx = view.w / 2 + hexPanX, hcy = view.h / 2 + 10 + hexPanY;
         const w = unprojectPoint(p.x, p.y, hcx, hcy);
-        const objHit = findHit(hexObjectHits, w.x, w.y);
+        const R = Math.min(view.w, view.h) * 0.42 / (OUTER_RING * 1.5 + 0.5);
+
+        // клик по ядру чёрной дыры — карточка
+        if (galaxy.kind[hexViewIdx] === D.KIND.BLACKHOLE && galaxy.bhRing[hexViewIdx] === 0) {
+          const rr = R * 0.62 * hexZoom;
+          if ((p.x - hcx) ** 2 + (p.y - hcy) ** 2 <= rr * rr) {
+            openBlackHoleCard(hexViewIdx);
+            return;
+          }
+        }
+
+        const objHit = findHit(hexObjectHits, p.x, p.y);
         if (objHit) { openHexObject(objHit); return; }
-        const hit = findHit(hexStarHits, w.x, w.y);
+        const hit = findHit(hexStarHits, p.x, p.y);
         if (hit) { openSystem(hit.starIdx); return; }
         // клик по внешнему кольцу — переход в соседний большой гекс
-        const R = Math.min(view.w, view.h) * 0.42 / (OUTER_RING * 1.5 + 0.5);
         const ring = buildOuterRing(hcx, hcy, R);
         let best = null, bd = (R * 0.95) * (R * 0.95);
         for (const c of ring) {
@@ -2949,7 +3042,9 @@
       const want = map[params.get('hexkind')];
       if (want !== undefined) {
         for (let i = 0; i < galaxy.nHex; i++) {
-          if (galaxy.kind[i] === want) { openHexView(i); break; }
+          if (galaxy.kind[i] !== want) continue;
+          if (want === D.KIND.BLACKHOLE && galaxy.bhRing[i] !== 0) continue;
+          openHexView(i); break;
         }
       }
     }

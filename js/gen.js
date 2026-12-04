@@ -435,10 +435,26 @@
       return star.dwarfs[index - 15] || null;
     }
 
+    // --- паспортные данные чёрных дыр (название и масса) ---
+    const BH_NAMES = [
+      'Стрелец A*', 'Центавр A', 'Лебедь X-1', 'Тёмное Сердце',
+      'Вихрь Бездны', 'Кровавый Глаз', 'Сингулярность X', 'Пожиратель'
+    ];
+    const bhInfo = bhCenters.map((c, b) => {
+      const r = rngFor(seed, 'bhinfo', b);
+      const mass = (1.2 + r.next() * 38) * 1e6;              // масс Солнца
+      return {
+        name: BH_NAMES[b % BH_NAMES.length],
+        mass: mass,
+        radiusKm: mass * 2.95,                                // радиус Шварцшильда, км
+        discovered: false
+      };
+    });
+
     const galaxy = {
       seed: String(seed),
       cols, rows, nHex,
-      kind, bhRing, bhIndex, bhCenters,
+      kind, bhRing, bhIndex, bhCenters, bhInfo,
       nebulaDensity, meteorDensity,
       hexStars, starStart, starClass, planetsPerStar, dwarfsPerStar,
       starPlanetStart, planetType,
