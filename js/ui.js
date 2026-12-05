@@ -60,6 +60,7 @@
   // камера вида гекса: наклон «стол» + свободное вращение
   let hexYaw = 0;
   let hexZoom = 1;
+  let sysYaw = 0;                 // поворот вида звезды
   const HEX_TILT = 0.62;          // сжатие по вертикали (1 = вид сверху)
   const OUTER_RING = 5;           // внешнее кольцо — 30 гексов соседних больших клеток
   let hexLabels = [];             // подписи, которые рисуем вне 3D-трансформа
@@ -679,8 +680,6 @@
   // Чёрная дыра видна только в центральном гексе.
   // Кольца 1–2 — пустота, кольцо 3 — пустой космос.
   function drawBlackHoleView(cx, cy, R, ring) {
-    const label = text => { hexLabels.push({ text: text, x: cx, y: cy + R * 4.2 + 24 }); };
-
     if (ring === 0) {
       const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 5);
       glow.addColorStop(0, 'rgba(80,30,150,0.30)');
@@ -689,7 +688,7 @@
       ctx.fillStyle = glow;
       ctx.fillRect(-6000, -6000, 12000, 12000);
 
-      // аккреционный диск — лежит в плоскости стола, поэтому поворачивается вместе с сеткой
+      // аккреционный диск — лежит в плоскости стола, поворачивается вместе с сеткой
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(hexYaw - 0.35);
@@ -700,6 +699,18 @@
       disc.addColorStop(1, 'rgba(120,40,160,0)');
       ctx.fillStyle = disc;
       ctx.beginPath(); ctx.arc(0, 0, R * 4, 0, 6.2832); ctx.fill();
+
+      // горячие сгустки в диске — по ним видно вращение
+      for (let k = 0; k < 3; k++) {
+        const a = hexYaw * 1.0 + k * 2.094;
+        const rr = R * (1.5 + k * 0.55);
+        const hx = Math.cos(a) * rr, hy = Math.sin(a) * rr;
+        const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, R * 0.7);
+        hg.addColorStop(0, 'rgba(255,235,190,0.55)');
+        hg.addColorStop(1, 'rgba(255,140,80,0)');
+        ctx.fillStyle = hg;
+        ctx.beginPath(); ctx.arc(hx, hy, R * 0.7, 0, 6.2832); ctx.fill();
+      }
       ctx.restore();
 
       // ядро — объёмный чёрный шар с горячим лимбом
@@ -722,8 +733,6 @@
       ctx.fillStyle = lrg;
       ctx.beginPath(); ctx.arc(cx, cy, coreR * 1.9, 0, 6.2832); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
-
-      label('Ядро · нажмите для карточки');
       return;
     }
 
@@ -734,14 +743,12 @@
       voidG.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = voidG;
       ctx.fillRect(-6000, -6000, 12000, 12000);
-      label('Пустота');
       return;
     }
 
     // кольцо 3 — просто пустой космос, сетку гексов оставляем
     ctx.fillStyle = 'rgba(4,5,10,0.18)';
     ctx.fillRect(-6000, -6000, 12000, 12000);
-    label('Пустой космос');
   }
 
   // Детерминированный ГПСЧ содержимого гекса
@@ -999,7 +1006,7 @@
     // внешнее кольцо: 30 гексов соседних больших клеток, под туманом
     const outer = buildOuterRing(cx, cy, R);
     for (const c of outer) {
-      const pts = GEN.hexCorners(c.x, c.y, R * 0.90);
+      const pts = GEN.hexCorners(c.x, c.y, R * 0.955);
       ctx.beginPath();
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < 6; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -1224,6 +1231,7 @@
     const starR = Math.max(14, minDim * 0.058);
     const maxOrbit = minDim * 0.44;
     const tilt = 0.42;                     // взгляд чуть сверху
+    const ca = Math.cos(sysYaw), sa = Math.sin(sysYaw);
 
     sysPlanetHits = [];
 
@@ -1233,9 +1241,10 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, view.w, view.h);
 
-    // диск эклиптики
+    // диск эклиптики (поворачивается вместе с плоскостью)
     ctx.save();
     ctx.translate(cx, cy);
+    ctx.rotate(sysYaw);
     ctx.scale(1, tilt);
     const disc = ctx.createRadialGradient(0, 0, starR * 0.5, 0, 0, maxOrbit * 1.06);
     disc.addColorStop(0, 'rgba(95,125,195,0.12)');
@@ -1248,15 +1257,47 @@
     const planets = star.planets;
     const n = Math.max(1, planets.length);
 
-    // орбиты
+    // орбиты — тонкие, поворачиваются вместе с плоскостью
     for (let i = 0; i < planets.length; i++) {
       const orbit = starR * 1.7 + (i / n) * (maxOrbit - starR * 1.7);
       ctx.strokeStyle = 'rgba(120,160,225,0.16)';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.75;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, orbit, orbit * tilt, 0, 0, 6.2832);
+      ctx.ellipse(cx, cy, orbit, orbit * tilt, sysYaw, 0, 6.2832);
       ctx.stroke();
     }
+
+    // положения планет с глубиной (z < 0 — за звездой)
+    const items = planets.map((p, i) => {
+      const orbit = starR * 1.7 + (i / n) * (maxOrbit - starR * 1.7);
+      const speed = 0.55 / Math.pow(orbit / starR, 1.5);
+      const ang = animT * speed + i * 2.3999632;
+      const wx = Math.cos(ang) * orbit, wz = Math.sin(ang) * orbit;
+      const rx = wx * ca - wz * sa;
+      const rz = wx * sa + wz * ca;
+      return {
+        p: p,
+        x: cx + rx,
+        y: cy + rz * tilt,
+        z: rz,
+        r: Math.max(3.2, minDim * 0.011) * planetSize(p)
+      };
+    });
+
+    const drawOne = it => {
+      const p = it.p;
+      const owner = state.owners.get(p.id);
+      if (owner !== undefined) {
+        ctx.strokeStyle = GM.factionColor(state, owner);
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(it.x, it.y, it.r + 4, 0, 6.2832); ctx.stroke();
+      }
+      drawPlanet(ctx, it.x, it.y, it.r, p.typeKey, p.id, p.typeKey === 'gasGiant' && (p.id % 3 === 0));
+      sysPlanetHits.push({ x: it.x, y: it.y, r: Math.max(14, it.r + 8), pid: p.id });
+    };
+
+    // дальние планеты — за звездой
+    items.filter(it => it.z < 0).forEach(drawOne);
 
     // звезда: лучи + тело
     const sprite = starSprite(star.color);
@@ -1274,25 +1315,8 @@
     ctx.fillStyle = body;
     ctx.beginPath(); ctx.arc(cx, cy, starR, 0, 6.2832); ctx.fill();
 
-    // планеты: у каждой своя скорость (по Кеплеру) и свой размер
-    for (let i = 0; i < planets.length; i++) {
-      const p = planets[i];
-      const orbit = starR * 1.7 + (i / n) * (maxOrbit - starR * 1.7);
-      const speed = 0.55 / Math.pow(orbit / starR, 1.5);
-      const ang = animT * speed + i * 2.3999632;
-      const px = cx + Math.cos(ang) * orbit;
-      const py = cy + Math.sin(ang) * orbit * tilt;
-      const r = Math.max(3.2, minDim * 0.011) * planetSize(p);
-
-      const owner = state.owners.get(p.id);
-      if (owner !== undefined) {
-        ctx.strokeStyle = GM.factionColor(state, owner);
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(px, py, r + 4, 0, 6.2832); ctx.stroke();
-      }
-      drawPlanet(ctx, px, py, r, p.typeKey, p.id, p.typeKey === 'gasGiant' && (p.id % 3 === 0));
-      sysPlanetHits.push({ x: px, y: py, r: Math.max(14, r + 8), pid: p.id });
-    }
+    // ближние планеты — перед звездой
+    items.filter(it => it.z >= 0).forEach(drawOne);
 
     sysPlanetHits.push({ x: cx, y: cy, r: starR * 1.2, star: true });
   }
@@ -1358,6 +1382,7 @@
   function openSystem(starIdx) {
     viewMode = 'system';
     sysStarIdx = starIdx;
+    sysYaw = 0;
     setViewBar();
     requestRender();
   }
@@ -2848,7 +2873,14 @@
     if (viewMode === 'hex') {
       // свободное вращение стола влево/вправо
       const last = pointerDown.lastX == null ? pointerDown.x : pointerDown.lastX;
-      hexYaw += (p.x - last) * 0.006;
+      hexYaw -= (p.x - last) * 0.006;
+      pointerDown.lastX = p.x;
+      requestRender();
+      return;
+    }
+    if (viewMode === 'system') {
+      const last = pointerDown.lastX == null ? pointerDown.x : pointerDown.lastX;
+      sysYaw -= (p.x - last) * 0.006;
       pointerDown.lastX = p.x;
       requestRender();
       return;
@@ -3052,6 +3084,7 @@
     if (params.get('colony') === '1') openColony(state.player.homePlanet);
     // отладка: ?yaw=0.6 — повернуть вид гекса
     if (params.has('yaw')) hexYaw = Number(params.get('yaw')) || 0;
+    if (params.has('syaw')) sysYaw = Number(params.get('syaw')) || 0;
     if (params.has('z')) {
       userMovedMap = true;
       view.zoom = clamp(Number(params.get('z')) || 4, 0.3, 12);
