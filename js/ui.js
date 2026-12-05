@@ -1003,23 +1003,44 @@
       }
     }
 
-    // внешнее кольцо: 30 гексов соседних больших клеток, под туманом
+    // внешнее кольцо: 30 гексов соседних больших клеток, под туманом.
+    // 6 секторов по 5 клеток, у каждого сектора своя рамка и лёгкая подсветка.
     const outer = buildOuterRing(cx, cy, R);
+    const cellKey = (q, r) => q + ',' + r;
+    const sectorOf = new Map();
+    for (const c of outer) sectorOf.set(cellKey(c.q, c.r), c.nb);
+
     for (const c of outer) {
       const pts = GEN.hexCorners(c.x, c.y, R * 0.955);
       ctx.beginPath();
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < 6; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       ctx.closePath();
-      // матовый туман, едва заметное деление по секторам соседей
       const off = c.nb < 0;
       ctx.fillStyle = off
         ? 'rgba(5,7,11,0.95)'
-        : 'rgba(7,10,16,' + (0.90 + (c.nb % 3) * 0.015) + ')';
+        : 'rgba(7,11,18,' + (0.90 + (c.nb % 3) * 0.018) + ')';
       ctx.fill();
-      ctx.strokeStyle = off ? 'rgba(70,90,130,0.05)' : 'rgba(90,120,170,0.07)';
+      ctx.strokeStyle = off ? 'rgba(70,90,130,0.04)' : 'rgba(90,120,170,0.06)';
       ctx.lineWidth = 1;
       ctx.stroke();
+    }
+
+    // границы секторов: рисуем только рёбра между клетками разных соседей
+    const DIRS6 = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+    ctx.lineWidth = 1.6;
+    for (const c of outer) {
+      if (c.nb < 0) continue;
+      const pts = GEN.hexCorners(c.x, c.y, R * 0.955);
+      for (let i = 0; i < 6; i++) {
+        const dq = DIRS6[i][0], dr = DIRS6[i][1];
+        if (sectorOf.get(cellKey(c.q + dq, c.r + dr)) === c.nb) continue;
+        ctx.strokeStyle = 'rgba(130,180,255,0.26)';
+        ctx.beginPath();
+        ctx.moveTo(pts[i][0], pts[i][1]);
+        ctx.lineTo(pts[(i + 1) % 6][0], pts[(i + 1) % 6][1]);
+        ctx.stroke();
+      }
     }
 
     ctx.restore();   // объекты ниже — в экранных координатах, чтобы шарики не плющились
