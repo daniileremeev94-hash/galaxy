@@ -1129,9 +1129,9 @@
         ctx.save();
         ctx.lineCap = 'round';
         const stages = [
-          [12, 'rgba(168,108,255,0.10)'],
-          [6, 'rgba(178,120,255,0.28)'],
-          [1.6, 'rgba(226,206,255,0.9)']
+          [12, 'rgba(105,65,165,0.12)'],
+          [6, 'rgba(125,80,195,0.26)'],
+          [1.6, 'rgba(185,155,235,0.72)']
         ];
         for (const st of stages) {
           ctx.strokeStyle = st[1];
@@ -1154,18 +1154,22 @@
         drawTimerPill(mx, my - 16, fmtTravelTime(v.left));
       }
 
-      // сам корабль стоит в начале луча
+      // сам корабль стоит чуть выше начала луча и смещён к цели
       const ang = dist > 2 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : 0;
+      const ux = dist > 1 ? (p2.x - p1.x) / dist : 0;
+      const uy = dist > 1 ? (p2.y - p1.y) / dist : 0;
+      const sx = p1.x + ux * 8;
+      const sy = p1.y + uy * 8 - 9;
       const sprite = shipSprite(f.hull, col);
       ctx.save();
-      ctx.translate(p1.x, p1.y);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 28);
-      g.addColorStop(0, rgba(rgb, 0.28));
+      ctx.translate(sx, sy);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 20);
+      g.addColorStop(0, rgba(rgb, 0.24));
       g.addColorStop(1, rgba(rgb, 0));
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(0, 0, 28, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 20, 0, 6.2832); ctx.fill();
       ctx.rotate(ang);
-      ctx.drawImage(sprite, -24, -24, 48, 48);
+      ctx.drawImage(sprite, -17, -17, 34, 34);
       ctx.restore();
     }
   }
