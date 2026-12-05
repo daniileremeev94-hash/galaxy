@@ -960,95 +960,212 @@
     }
   }
 
-  function fleetScreenPos(f, cx, cy, R) {
+  const shipSpriteCache = new Map();
+
+  function shipSprite(hull, color) {
+    const key = hull + '|' + color;
+    if (shipSpriteCache.has(key)) return shipSpriteCache.get(key);
+    const SZ = 64;
+    const cv = document.createElement('canvas');
+    cv.width = SZ; cv.height = SZ;
+    const c = cv.getContext('2d');
+    c.translate(SZ / 2, SZ / 2);
+    const rgb = hexToRgb(color);
+    const hullCol = '#dfe7f5';
+    const dark = '#2b3550';
+    c.lineWidth = 1.2;
+    c.strokeStyle = 'rgba(255,255,255,0.9)';
+
+    // сопло и свечение двигателя
+    const eg = c.createRadialGradient(-17, 0, 0, -17, 0, 14);
+    eg.addColorStop(0, 'rgba(255,200,130,0.95)');
+    eg.addColorStop(1, 'rgba(255,120,60,0)');
+    c.fillStyle = eg;
+    c.beginPath(); c.arc(-17, 0, 14, 0, 6.2832); c.fill();
+
+    if (hull === 'transport') {
+      // контейнеры
+      c.fillStyle = rgba(rgb, 0.85);
+      c.beginPath(); c.rect(-12, -19, 13, 7); c.fill(); c.stroke();
+      c.beginPath(); c.rect(-12, 12, 13, 7); c.fill(); c.stroke();
+      // корпус
+      c.beginPath();
+      c.moveTo(-18, -9); c.lineTo(16, -9); c.lineTo(24, 0); c.lineTo(16, 9); c.lineTo(-18, 9); c.closePath();
+      c.fillStyle = hullCol; c.fill(); c.stroke();
+      // кабина
+      c.fillStyle = rgba(rgb, 1);
+      c.beginPath(); c.rect(9, -4, 7, 8); c.fill(); c.stroke();
+      // двигатели
+      c.fillStyle = dark;
+      c.beginPath(); c.rect(-22, -7, 5, 5); c.fill();
+      c.beginPath(); c.rect(-22, 2, 5, 5); c.fill();
+    } else if (hull === 'colony') {
+      // тарелка
+      c.beginPath(); c.ellipse(0, 0, 22, 9, 0, 0, 6.2832);
+      c.fillStyle = hullCol; c.fill(); c.stroke();
+      // купол
+      c.beginPath(); c.arc(0, -3, 10, Math.PI, 0); c.closePath();
+      c.fillStyle = rgba(rgb, 0.9); c.fill(); c.stroke();
+      // окна
+      c.fillStyle = 'rgba(255,255,255,0.85)';
+      for (let i = -2; i <= 2; i++) {
+        c.beginPath(); c.arc(i * 5, 2, 1.1, 0, 6.2832); c.fill();
+      }
+      // двигатель
+      c.fillStyle = dark;
+      c.beginPath(); c.rect(-25, -4, 6, 8); c.fill();
+    } else {
+      // разведчик: стрела с крыльями
+      c.beginPath();
+      c.moveTo(28, 0); c.lineTo(-8, 13); c.lineTo(-2, 3); c.lineTo(-14, 0);
+      c.lineTo(-2, -3); c.lineTo(-8, -13); c.closePath();
+      c.fillStyle = hullCol; c.fill(); c.stroke();
+      // акцентные полосы
+      c.beginPath();
+      c.moveTo(10, 0); c.lineTo(-4, 7); c.lineTo(-4, -7); c.closePath();
+      c.fillStyle = rgba(rgb, 0.95); c.fill();
+      // кабина
+      c.beginPath(); c.arc(9, 0, 3.2, 0, 6.2832);
+      c.fillStyle = '#bfefff'; c.fill(); c.stroke();
+      // двигатель
+      c.fillStyle = dark;
+      c.beginPath(); c.rect(-17, -3, 5, 6); c.fill();
+    }
+
+    shipSpriteCache.set(key, cv);
+    return cv;
+  }
+
+  function fmtTravelTime(hoursLeft) {
+    const total = Math.max(0, Math.round((hoursLeft || 0) * 3600));
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    let out = '';
+    if (d) out += d + 'д ';
+    if (d || h) out += h + 'ч ';
+    if (d || h || m) out += m + 'м ';
+    out += s + 'с';
+    return out;
+  }
+
+  function drawTimerPill(x, y, text) {
+    ctx.save();
+    ctx.font = '600 12px "Segoe UI", Roboto, sans-serif';
+    const w = ctx.measureText(text).width + 16;
+    const h = 20;
+    const r = 7;
+    const x0 = x - w / 2, y0 = y - h / 2;
+    ctx.beginPath();
+    ctx.moveTo(x0 + r, y0);
+    ctx.lineTo(x0 + w - r, y0);
+    ctx.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+    ctx.lineTo(x0 + w, y0 + h - r);
+    ctx.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+    ctx.lineTo(x0 + r, y0 + h);
+    ctx.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
+    ctx.lineTo(x0, y0 + r);
+    ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(6,9,18,0.85)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(178,120,255,0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#e6d9ff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
+
+  // визуальная модель: корабль стоит в начале прямого луча, таймер — над лучом
+  function fleetVisual(f) {
+    if (f.visFrom && f.visTo &&
+      f.visFrom.hex === hexViewIdx && f.visTo.hex === hexViewIdx) {
+      return {
+        from: f.visFrom,
+        to: f.visTo,
+        left: Math.max(0, (f.arriveT || 0) - state.t)
+      };
+    }
     const pos = f.pos || {};
-    const hex = hexViewIdx;
-    if (pos.scale === 'local') {
-      const hx = pos.hex != null ? pos.hex : f.originHex;
-      if (hx !== hex || !pos.cell) return null;
-      const w = axialToScreen(pos.cell.q, pos.cell.r, R, cx, cy);
-      return projectPoint(w.x, w.y, cx, cy);
-    }
-    if (pos.scale === 'galaxy') {
-      if (pos.hex !== hex) return null;
-      const cell = pos.cell || { q: 0, r: 0 };
-      const w = axialToScreen(cell.q, cell.r, R, cx, cy);
-      return projectPoint(w.x, w.y, cx, cy);
-    }
-    if (pos.scale === 'orbit' || pos.scale === 'planet') {
-      let pid = pos.planetId;
-      if (pid == null) pid = f.toPlanetId != null ? f.toPlanetId : f.fromPlanetId;
-      const planet = pid != null ? GM.planetOf(state, pid) : null;
-      const starIdx = planet ? planet.starIdx : f.toStarIdx;
-      if (starIdx == null || !GM.TRAVEL) return null;
-      const sc = GM.TRAVEL.starCell(galaxy, starIdx);
-      if (!sc || sc.hex !== hex) return null;
-      const w = axialToScreen(sc.q, sc.r, R, cx, cy);
-      return projectPoint(w.x, w.y, cx, cy);
+    if (pos.scale === 'local' && pos.cell) {
+      const hex = pos.hex != null ? pos.hex : f.originHex;
+      if (hex !== hexViewIdx) return null;
+      let to = null;
+      for (let i = f.leg; i < f.legs.length; i++) {
+        if (f.legs[i].scale === 'local' && f.legs[i].cell) { to = f.legs[i].cell; break; }
+      }
+      if (!to) to = pos.cell;
+      const leg = f.legs[f.leg];
+      return {
+        from: { hex, q: pos.cell.q, r: pos.cell.r },
+        to: { hex, q: to.q, r: to.r },
+        left: leg ? Math.max(0, leg.dur - f.legT) : 0
+      };
     }
     return null;
   }
 
   function drawFleetMarkers(cx, cy, R) {
     if (!state || !state.fleets || !state.fleets.length) return;
-    const seen = new Map();
-    for (let i = 0; i < state.fleets.length; i++) {
-      const f = state.fleets[i];
+    for (const f of state.fleets) {
       if (f.done || f.dead || f.docked) continue;
-      const p = fleetScreenPos(f, cx, cy, R);
-      if (!p) continue;
+      const v = fleetVisual(f);
+      if (!v) continue;
 
-      const key = Math.round(p.x / 14) + ',' + Math.round(p.y / 14);
-      const n = (seen.get(key) || 0) + 1;
-      seen.set(key, n);
-      p.x += ((n - 1) % 3 - 1) * 10;
-      p.y += Math.floor((n - 1) / 3) * 9;
-
+      const w1 = axialToScreen(v.from.q, v.from.r, R, cx, cy);
+      const w2 = axialToScreen(v.to.q, v.to.r, R, cx, cy);
+      const p1 = projectPoint(w1.x, w1.y, cx, cy);
+      const p2 = projectPoint(w2.x, w2.y, cx, cy);
       const col = GM.factionColor(state, f.owner);
       const rgb = hexToRgb(col);
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
 
-      const pts = [];
-      for (let li = f.leg; li < f.legs.length && pts.length < 30; li++) {
-        const leg = f.legs[li];
-        if (leg.scale !== 'local' || !leg.cell) continue;
-        const w = axialToScreen(leg.cell.q, leg.cell.r, R, cx, cy);
-        pts.push(projectPoint(w.x, w.y, cx, cy));
-      }
-      if (pts.length) {
+      if (dist > 6) {
+        // фиолетовый луч со свечением
         ctx.save();
-        ctx.strokeStyle = rgba(rgb, 0.35);
+        ctx.lineCap = 'round';
+        const stages = [
+          [12, 'rgba(168,108,255,0.10)'],
+          [6, 'rgba(178,120,255,0.28)'],
+          [1.6, 'rgba(226,206,255,0.9)']
+        ];
+        for (const st of stages) {
+          ctx.strokeStyle = st[1];
+          ctx.lineWidth = st[0];
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+        // метка прибытия
+        ctx.strokeStyle = 'rgba(200,170,255,0.65)';
         ctx.lineWidth = 1.4;
-        ctx.setLineDash([3, 4]);
         ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        for (const q of pts) ctx.lineTo(q.x, q.y);
+        ctx.arc(p2.x, p2.y, 6, 0, 6.2832);
         ctx.stroke();
         ctx.restore();
+
+        const mx = (p1.x + p2.x) / 2;
+        const my = (p1.y + p2.y) / 2;
+        drawTimerPill(mx, my - 16, fmtTravelTime(v.left));
       }
 
-      const ang = pts.length ? Math.atan2(pts[0].y - p.y, pts[0].x - p.x) : 0;
-      const size = 7;
+      // сам корабль стоит в начале луча
+      const ang = dist > 2 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : 0;
+      const sprite = shipSprite(f.hull, col);
       ctx.save();
-      ctx.translate(p.x, p.y);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 2.6);
-      g.addColorStop(0, rgba(rgb, 0.35));
+      ctx.translate(p1.x, p1.y);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 28);
+      g.addColorStop(0, rgba(rgb, 0.28));
       g.addColorStop(1, rgba(rgb, 0));
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(0, 0, size * 2.6, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 28, 0, 6.2832); ctx.fill();
       ctx.rotate(ang);
-      ctx.fillStyle = col;
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      if (f.hull === 'transport') {
-        ctx.rect(-4, -4, 8, 8);
-      } else if (f.hull === 'colony') {
-        ctx.arc(0, 0, 4.5, 0, 6.2832);
-      } else {
-        ctx.moveTo(7, 0); ctx.lineTo(-4, 4); ctx.lineTo(-2, 0); ctx.lineTo(-4, -4); ctx.closePath();
-      }
-      ctx.fill();
-      ctx.stroke();
+      ctx.drawImage(sprite, -24, -24, 48, 48);
       ctx.restore();
     }
   }

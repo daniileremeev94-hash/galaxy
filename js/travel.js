@@ -581,6 +581,8 @@
       arriveT: now(state) + plan.time,
       originHex: fromCell ? fromCell.hex : null,
       toHex: toCell ? toCell.hex : null,
+      visFrom: fromCell ? { hex: fromCell.hex, q: fromCell.q, r: fromCell.r } : null,
+      visTo: toCell ? { hex: toCell.hex, q: toCell.q, r: toCell.r } : null,
       pos: { scale: fromPlanet ? 'planet' : 'galaxy', planetId: spec.fromPlanetId || null, starIdx: fromStarIdx, hex: fromCell ? fromCell.hex : null }
     };
     if (fleet.mission === 'colonize' && !fleet.cargo.colonists) fleet.cargo.colonists = 300;
@@ -804,8 +806,15 @@
   function finishFleet(state, f) {
     if (f.done || f.dead) return;
     if (f.loop && f.legs.length) {
+      // демо: разворот, пересборка логического пути и новый отсчёт
+      const a = f.visFrom;
+      f.visFrom = f.visTo;
+      f.visTo = a;
+      f.legs = demoLegs(HULLS[f.hull], f.visFrom, f.visTo);
       f.leg = 0;
       f.legT = 0;
+      f.t0 = now(state);
+      f.arriveT = now(state) + totalTime(f.legs);
       return;
     }
     f.done = true;
@@ -894,38 +903,36 @@
   }
 
   // ---------- Демо-флоты для просмотра ----------
+  function demoLegs(hull, a, b) {
+    const path = miniPath(a, b) || [a, b];
+    const legs = [];
+    for (let i = 1; i < path.length; i++) {
+      legs.push({
+        scale: 'local',
+        dur: CFG.localCellTime / hull.vLocal,
+        fuel: 0,
+        cell: { q: path[i].q, r: path[i].r }
+      });
+    }
+    return legs;
+  }
+
   function spawnDemoFleets(state, hexIdx, count) {
     ensureState(state);
     // повторный запуск демо заменяет старые демо-флоты
     state.fleets = state.fleets.filter(f => f.mission !== 'demo');
-    const loops = [
-      {
-        owner: 0, hull: 'scout',
-        cells: [[2, 0], [2, -1], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1], [1, 1], [2, 0]]
-      },
-      {
-        owner: 1, hull: 'transport',
-        cells: [[3, 0], [2, 1], [1, 2], [0, 3], [-1, 3], [-2, 2], [-3, 1], [-3, 0], [-2, -1], [-1, -2], [0, -3], [1, -2], [2, -1], [3, 0]]
-      },
-      {
-        owner: 2, hull: 'colony',
-        cells: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [3, 0], [2, 0], [1, 0], [0, 0], [-1, 0], [-2, 0], [-1, 0], [0, 0]]
-      }
+    const trips = [
+      { owner: 0, hull: 'scout', a: { q: 0, r: 0 }, b: { q: 3, r: 0 } },
+      { owner: 1, hull: 'transport', a: { q: -2, r: 1 }, b: { q: 2, r: -1 } },
+      { owner: 2, hull: 'colony', a: { q: 0, r: -3 }, b: { q: 0, r: 3 } }
     ];
     const out = [];
-    const n = Math.max(1, Math.min(loops.length, count || 3));
+    const n = Math.max(1, Math.min(trips.length, count || 3));
     for (let k = 0; k < n; k++) {
-      const spec = loops[k];
+      const spec = trips[k];
       const hull = HULLS[spec.hull];
-      const legs = [];
-      for (let i = 1; i < spec.cells.length; i++) {
-        legs.push({
-          scale: 'local',
-          dur: CFG.localCellTime / hull.vLocal,
-          fuel: CFG.localFuel,
-          cell: { q: spec.cells[i][0], r: spec.cells[i][1] }
-        });
-      }
+      const legs = demoLegs(hull, spec.a, spec.b);
+      const dur = totalTime(legs);
       const f = {
         id: nextId(state),
         owner: spec.owner,
@@ -934,7 +941,7 @@
         fromPlanetId: null,
         toPlanetId: null,
         toStarIdx: null,
-        legs,
+        legs: legs,
         leg: 0,
         legT: 0,
         fuel: hull.tank,
@@ -951,10 +958,12 @@
         dead: false,
         loop: true,
         t0: now(state),
-        arriveT: Infinity,
+        arriveT: now(state) + dur,
         originHex: hexIdx,
         toHex: hexIdx,
-        pos: { scale: 'local', hex: hexIdx, cell: { q: spec.cells[0][0], r: spec.cells[0][1] } }
+        visFrom: { hex: hexIdx, q: spec.a.q, r: spec.a.r },
+        visTo: { hex: hexIdx, q: spec.b.q, r: spec.b.r },
+        pos: { scale: 'local', hex: hexIdx, cell: { q: spec.a.q, r: spec.a.r } }
       };
       state.fleets.push(f);
       out.push(f);
