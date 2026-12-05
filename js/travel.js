@@ -349,7 +349,7 @@
   }
 
   function insertRefuels(state, spec, legs, hull) {
-    if (spec.owner !== 0) return { ok: true };
+    if (spec.owner !== 0 || spec.abstract) return { ok: true };
     for (let iter = 0; iter < 40; iter++) {
       let fuel = Math.min(hull.tank, totalFuel(legs));
       let lastRefuel = -1;
@@ -398,15 +398,15 @@
     if (!a || !b) return { ok: false, why: 'Звезда не найдена' };
 
     const legs = [];
-    const ports = spec.owner === 0 ? portHexSet(state, 0) : null;
+    const ports = (spec.owner === 0 && !spec.abstract) ? portHexSet(state, 0) : null;
 
     // старт с поверхности планеты
     if (fromPlanet) {
-      if (spec.owner === 0) {
+      if (spec.owner === 0 && !spec.abstract) {
         const col = state.colonies.get(fromPlanet.id);
         if (!col || col.owner !== 0) return { ok: false, why: 'Нет колонии в точке старта' };
       }
-      const port = spec.owner === 0 ? hasSpaceport(state, fromPlanet.id) : true;
+      const port = (spec.owner !== 0 || spec.abstract) ? true : hasSpaceport(state, fromPlanet.id);
       if (!port && !hull.atmo) {
         return { ok: false, why: 'Этот корпус не взлетает с планеты без космопорта' };
       }
@@ -464,7 +464,7 @@
             hex,
             fromHex: gpath[i - 1]
           };
-          if (spec.owner === 0) leg.canRefuel = ports.has(hex);
+          if (spec.owner === 0 && !spec.abstract) leg.canRefuel = ports.has(hex);
           legs.push(leg);
         }
 
@@ -515,6 +515,7 @@
     if (!plan.ok) return plan;
     const hull = plan.hull;
     const owner = spec.owner | 0;
+    const isAbstract = spec.abstract != null ? !!spec.abstract : owner !== 0;
     const fromPlanet = spec.fromPlanetId != null ? planetOf(state, spec.fromPlanetId) : null;
     const fromStarIdx = fromPlanet ? fromPlanet.starIdx : spec.fromStarIdx;
     const toStarIdx = spec.toStarIdx != null ? spec.toStarIdx : (spec.toPlanetId != null ? (planetOf(state, spec.toPlanetId) || {}).starIdx : null);
@@ -522,7 +523,7 @@
     const toCell = toStarIdx != null ? starCell(state.galaxy, toStarIdx) : null;
     let initial = Math.min(hull.tank, plan.fuel);
 
-    if (owner === 0) {
+    if (owner === 0 && !isAbstract) {
       const col = state.colonies.get(spec.fromPlanetId);
       if (!col) return { ok: false, why: 'Нет колонии в точке старта' };
       const stock = state.player.res.jetFuel || 0;
@@ -543,7 +544,7 @@
     const foodNeed = hull.crew * CFG.crewFood * plan.time;
     const waterNeed = hull.crew * CFG.crewWater * plan.time;
     let food = 0, water = 0;
-    if (owner === 0) {
+    if (owner === 0 && !isAbstract) {
       food = Math.min(state.player.res.food || 0, foodNeed);
       water = Math.min(state.player.res.water || 0, waterNeed);
       state.player.res.food = (state.player.res.food || 0) - food;
@@ -571,7 +572,7 @@
       supplies: { food, water },
       starveT: 0,
       pushThrough: !!spec.pushThrough,
-      abstract: owner !== 0,
+      abstract: isAbstract,
       docked: false,
       stranded: false,
       done: false,
@@ -618,6 +619,7 @@
   }
 
   function wearTick(state, f, dt) {
+    if (f.loop) return true;
     const rate = f.stranded ? CFG.wearDrift : CFG.wearFlight;
     f.condition -= rate * dt;
     if (f.condition <= 0) {
@@ -801,6 +803,11 @@
 
   function finishFleet(state, f) {
     if (f.done || f.dead) return;
+    if (f.loop && f.legs.length) {
+      f.leg = 0;
+      f.legT = 0;
+      return;
+    }
     f.done = true;
     f.leg = f.legs.length;
     event(state, 'arrived', f);
@@ -886,6 +893,75 @@
     return { ok: false, why: 'Буксировка и ремонт обломков — следующий этап' };
   }
 
+  // ---------- Демо-флоты для просмотра ----------
+  function spawnDemoFleets(state, hexIdx, count) {
+    ensureState(state);
+    // повторный запуск демо заменяет старые демо-флоты
+    state.fleets = state.fleets.filter(f => f.mission !== 'demo');
+    const loops = [
+      {
+        owner: 0, hull: 'scout',
+        cells: [[2, 0], [2, -1], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1], [1, 1], [2, 0]]
+      },
+      {
+        owner: 1, hull: 'transport',
+        cells: [[3, 0], [2, 1], [1, 2], [0, 3], [-1, 3], [-2, 2], [-3, 1], [-3, 0], [-2, -1], [-1, -2], [0, -3], [1, -2], [2, -1], [3, 0]]
+      },
+      {
+        owner: 2, hull: 'colony',
+        cells: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [3, 0], [2, 0], [1, 0], [0, 0], [-1, 0], [-2, 0], [-1, 0], [0, 0]]
+      }
+    ];
+    const out = [];
+    const n = Math.max(1, Math.min(loops.length, count || 3));
+    for (let k = 0; k < n; k++) {
+      const spec = loops[k];
+      const hull = HULLS[spec.hull];
+      const legs = [];
+      for (let i = 1; i < spec.cells.length; i++) {
+        legs.push({
+          scale: 'local',
+          dur: CFG.localCellTime / hull.vLocal,
+          fuel: CFG.localFuel,
+          cell: { q: spec.cells[i][0], r: spec.cells[i][1] }
+        });
+      }
+      const f = {
+        id: nextId(state),
+        owner: spec.owner,
+        hull: spec.hull,
+        mission: 'demo',
+        fromPlanetId: null,
+        toPlanetId: null,
+        toStarIdx: null,
+        legs,
+        leg: 0,
+        legT: 0,
+        fuel: hull.tank,
+        condition: 100,
+        crew: hull.crew,
+        cargo: {},
+        supplies: { food: 999, water: 999 },
+        starveT: 0,
+        pushThrough: false,
+        abstract: true,
+        docked: false,
+        stranded: false,
+        done: false,
+        dead: false,
+        loop: true,
+        t0: now(state),
+        arriveT: Infinity,
+        originHex: hexIdx,
+        toHex: hexIdx,
+        pos: { scale: 'local', hex: hexIdx, cell: { q: spec.cells[0][0], r: spec.cells[0][1] } }
+      };
+      state.fleets.push(f);
+      out.push(f);
+    }
+    return out;
+  }
+
   const API = {
     HULLS, CFG,
     hexOfStar, hexDistance, stepHours,
@@ -893,6 +969,7 @@
     galaxyPath, planRoute, launch,
     advance, salvage, canRepairWreck, repairWreck,
     totalFuel, totalTime,
+    spawnDemoFleets,
     _insertRefuels: insertRefuels
   };
 

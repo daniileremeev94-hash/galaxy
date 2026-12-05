@@ -388,5 +388,19 @@ function addFakeColony(s, planet) {
   }
 }
 
+// ---------- 12. Демо-флоты ----------
+{
+  const s = GM.createGame('travel-demo');
+  const hex = 1000;
+  const fleets = TR.spawnDemoFleets(s, hex, 3);
+  ok(fleets.length === 3, 'создано три демо-флота');
+  ok(fleets.every(f => f.pos.scale === 'local' && f.pos.hex === hex), 'демо-флоты в мини-сетке гекса');
+  TR.advance(s, 2);
+  ok(fleets.every(f => !f.done && !f.dead), 'демо-флоты двигаются по кругу и не исчезают');
+  const again = TR.spawnDemoFleets(s, hex, 2);
+  ok(s.fleets.filter(f => f.mission === 'demo').length === 2, 'повторный запуск заменяет демо-флоты');
+  ok(again.length === 2, 'можно создать меньше демо-флотов');
+}
+
 console.log(failed ? '\nПровалено: ' + failed : '\nВсе тесты полётов пройдены');
 process.exit(failed ? 1 : 0);

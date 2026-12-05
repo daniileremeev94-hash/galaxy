@@ -931,7 +931,7 @@
       bots: state.bots,
       colonies, owners,
       expeditions: state.expeditions,
-      fleets: state.fleets || [],
+      fleets: (state.fleets || []).filter(f => f.mission !== 'demo'),
       wrecks: state.wrecks || [],
       log: state.log,
       advice: state.advice,

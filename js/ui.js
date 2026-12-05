@@ -960,6 +960,99 @@
     }
   }
 
+  function fleetScreenPos(f, cx, cy, R) {
+    const pos = f.pos || {};
+    const hex = hexViewIdx;
+    if (pos.scale === 'local') {
+      const hx = pos.hex != null ? pos.hex : f.originHex;
+      if (hx !== hex || !pos.cell) return null;
+      const w = axialToScreen(pos.cell.q, pos.cell.r, R, cx, cy);
+      return projectPoint(w.x, w.y, cx, cy);
+    }
+    if (pos.scale === 'galaxy') {
+      if (pos.hex !== hex) return null;
+      const cell = pos.cell || { q: 0, r: 0 };
+      const w = axialToScreen(cell.q, cell.r, R, cx, cy);
+      return projectPoint(w.x, w.y, cx, cy);
+    }
+    if (pos.scale === 'orbit' || pos.scale === 'planet') {
+      let pid = pos.planetId;
+      if (pid == null) pid = f.toPlanetId != null ? f.toPlanetId : f.fromPlanetId;
+      const planet = pid != null ? GM.planetOf(state, pid) : null;
+      const starIdx = planet ? planet.starIdx : f.toStarIdx;
+      if (starIdx == null || !GM.TRAVEL) return null;
+      const sc = GM.TRAVEL.starCell(galaxy, starIdx);
+      if (!sc || sc.hex !== hex) return null;
+      const w = axialToScreen(sc.q, sc.r, R, cx, cy);
+      return projectPoint(w.x, w.y, cx, cy);
+    }
+    return null;
+  }
+
+  function drawFleetMarkers(cx, cy, R) {
+    if (!state || !state.fleets || !state.fleets.length) return;
+    const seen = new Map();
+    for (let i = 0; i < state.fleets.length; i++) {
+      const f = state.fleets[i];
+      if (f.done || f.dead || f.docked) continue;
+      const p = fleetScreenPos(f, cx, cy, R);
+      if (!p) continue;
+
+      const key = Math.round(p.x / 14) + ',' + Math.round(p.y / 14);
+      const n = (seen.get(key) || 0) + 1;
+      seen.set(key, n);
+      p.x += ((n - 1) % 3 - 1) * 10;
+      p.y += Math.floor((n - 1) / 3) * 9;
+
+      const col = GM.factionColor(state, f.owner);
+      const rgb = hexToRgb(col);
+
+      const pts = [];
+      for (let li = f.leg; li < f.legs.length && pts.length < 30; li++) {
+        const leg = f.legs[li];
+        if (leg.scale !== 'local' || !leg.cell) continue;
+        const w = axialToScreen(leg.cell.q, leg.cell.r, R, cx, cy);
+        pts.push(projectPoint(w.x, w.y, cx, cy));
+      }
+      if (pts.length) {
+        ctx.save();
+        ctx.strokeStyle = rgba(rgb, 0.35);
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        for (const q of pts) ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const ang = pts.length ? Math.atan2(pts[0].y - p.y, pts[0].x - p.x) : 0;
+      const size = 7;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 2.6);
+      g.addColorStop(0, rgba(rgb, 0.35));
+      g.addColorStop(1, rgba(rgb, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(0, 0, size * 2.6, 0, 6.2832); ctx.fill();
+      ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (f.hull === 'transport') {
+        ctx.rect(-4, -4, 8, 8);
+      } else if (f.hull === 'colony') {
+        ctx.arc(0, 0, 4.5, 0, 6.2832);
+      } else {
+        ctx.moveTo(7, 0); ctx.lineTo(-4, 4); ctx.lineTo(-2, 0); ctx.lineTo(-4, -4); ctx.closePath();
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   function drawHexView() {
     const cx = view.w / 2 + hexPanX, cy = view.h / 2 + 10 + hexPanY;
     const R = Math.min(view.w, view.h) * 0.42 / (OUTER_RING * 1.5 + 0.5);
@@ -1068,12 +1161,14 @@
       drawBlackHoleView(cx, cy, R, ring);
       ctx.restore();
       drawHexLabels(cx, cy);
+      drawFleetMarkers(cx, cy, R);
       return;
     }
 
     if (kind === D.KIND.NEBULA || kind === D.KIND.METEOR) {
       drawHexObjects(hexIdx, cx, cy, R);
       drawHexLabels(cx, cy);
+      drawFleetMarkers(cx, cy, R);
       return;
     }
 
@@ -1142,6 +1237,7 @@
     }
 
     drawHexLabels(cx, cy);
+    drawFleetMarkers(cx, cy, R);
   }
 
   function drawHexLabels(cx, cy) {
@@ -1401,6 +1497,7 @@
     }
     $('crumbs').innerHTML = html;
     $('viewManage').style.display = viewMode === 'hex' ? '' : 'none';
+    $('viewDemo').style.display = viewMode === 'hex' ? '' : 'none';
   }
 
   function openHexView(hexIdx) {
@@ -2778,6 +2875,15 @@
 
   $('menuAdmin').onclick = startAdminWorld;
 
+  $('viewDemo').onclick = () => {
+    if (!state || !GM.TRAVEL || hexViewIdx < 0) return;
+    const made = GM.TRAVEL.spawnDemoFleets(state, hexViewIdx, 3);
+    state.speed = 600;
+    speedButtons();
+    toast('Демо: ' + made.length + ' корабля в гексе · скорость 600×');
+    requestRender();
+  };
+
   $('menuHow').onclick = showHow;
 
   I18N.renderButtons($('langs'));
@@ -3145,6 +3251,12 @@
     }
 
     if (params.get('colony') === '1') openColony(state.player.homePlanet);
+    // демо-флоты в открытом гексе: ?demo=1
+    if (params.get('demo') === '1' && GM.TRAVEL && hexViewIdx >= 0) {
+      GM.TRAVEL.spawnDemoFleets(state, hexViewIdx, 3);
+      state.speed = 600;
+      speedButtons();
+    }
     // отладка: ?yaw=0.6 — повернуть вид гекса
     if (params.has('yaw')) hexYaw = Number(params.get('yaw')) || 0;
     if (params.has('syaw')) sysYaw = Number(params.get('syaw')) || 0;
