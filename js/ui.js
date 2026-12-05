@@ -53,6 +53,7 @@
   let sysStarIdx = -1;
   let animT = 0;
   let hexStarHits = [];
+  let fleetHits = [];
   let sysPlanetHits = [];
   let hexPanX = 0;
   let hexPanY = 0;
@@ -1154,6 +1155,14 @@
         drawTimerPill(mx, my - 16, fmtTravelTime(v.left));
       }
 
+      // начало пути — сплошная точка в 2 раза меньше метки прибытия
+      ctx.save();
+      ctx.fillStyle = 'rgba(178,120,255,0.95)';
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, 3, 0, 6.2832);
+      ctx.fill();
+      ctx.restore();
+
       // сам корабль стоит чуть выше начала луча и смещён к цели
       const ang = dist > 2 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : 0;
       const ux = dist > 1 ? (p2.x - p1.x) / dist : 0;
@@ -1171,6 +1180,7 @@
       ctx.rotate(ang);
       ctx.drawImage(sprite, -17, -17, 34, 34);
       ctx.restore();
+      fleetHits.push({ x: sx, y: sy, r: 22, id: f.id });
     }
   }
 
@@ -1179,6 +1189,7 @@
     const R = Math.min(view.w, view.h) * 0.42 / (OUTER_RING * 1.5 + 0.5);
     hexStarHits = [];
     hexObjectHits = [];
+    fleetHits = [];
     hexLabels = [];
 
     const hexIdx = hexViewIdx;
@@ -1910,6 +1921,65 @@
       '<div class="kv"><span class="muted">Сектор</span><b>' + ringName + '</b></div>' +
       '</div>' +
       '<div class="small muted" style="margin-top:8px">Кольца 1–2 уничтожают корабли, кольцо 3 — орбитальная зона для добычи тёмной материи.</div>';
+    openModal(html);
+  }
+
+  function openFleetCard(id) {
+    const f = state.fleets.find(x => x.id === id);
+    if (!f) return;
+    const hull = (GM.TRAVEL && GM.TRAVEL.HULLS[f.hull]) || { name: f.hull, tank: 1, vHex: 0, vLocal: 0 };
+    const col = GM.factionColor(state, f.owner);
+    const mission = f.mission === 'colonize' ? 'Колонизация'
+      : f.mission === 'demo' ? 'Демо-патруль'
+        : f.mission === 'move' ? 'Перелёт' : (f.mission || 'Полёт');
+    const pos = f.pos || {};
+    let stage = '—';
+    if (f.docked) stage = 'в доке';
+    else if (pos.scale === 'local') stage = 'в мини-сетке';
+    else if (pos.scale === 'galaxy') stage = 'межгексовый перелёт';
+    else if (pos.scale === 'orbit') stage = 'орбита';
+    else if (pos.scale === 'planet') stage = 'планета';
+    const left = Math.max(0, (f.arriveT || 0) - state.t);
+    const fromP = f.fromPlanetId != null ? GM.planetOf(state, f.fromPlanetId) : null;
+    const toP = f.toPlanetId != null ? GM.planetOf(state, f.toPlanetId) : null;
+    let posText = '—';
+    if (pos.scale === 'local' && pos.cell) posText = 'мини-гекс ' + pos.cell.q + ':' + pos.cell.r;
+    else if (pos.scale === 'galaxy' && pos.hex != null) {
+      posText = 'гекс ' + (pos.hex % galaxy.cols) + ':' + ((pos.hex / galaxy.cols) | 0);
+    } else if (fromP && pos.scale === 'orbit') posText = fromP.name;
+    else if (toP && pos.scale === 'orbit') posText = toP.name;
+
+    let cargoHtml = '';
+    for (const k in (f.cargo || {})) {
+      if (!f.cargo[k]) continue;
+      const r = D.RES_BY_KEY[k];
+      const label = k === 'colonists' ? 'Колонисты' : (r ? (r.icon + ' ' + r.name) : k);
+      const unit = r ? r.unit : 'чел.';
+      cargoHtml += '<div class="kv"><span class="muted">' + label + '</span><b>' +
+        Math.round(f.cargo[k]) + ' ' + unit + '</b></div>';
+    }
+
+    const html = '<h2>' + (hull.name || f.hull) + '</h2>' +
+      '<div class="sub">' + mission + ' · <span style="color:' + col + '">' +
+      GM.factionName(state, f.owner) + '</span></div>' +
+      '<div class="block">' +
+      '<div class="kv"><span class="muted">Этап</span><b>' + stage + '</b></div>' +
+      '<div class="kv"><span class="muted">Позиция</span><b>' + posText + '</b></div>' +
+      '<div class="kv"><span class="muted">Прибытие</span><b>' +
+      (left > 0.0001 ? fmtTravelTime(left) : 'на месте') + '</b></div>' +
+      '<div class="kv"><span class="muted">Прочность</span><b>' + f.condition.toFixed(1) + '%</b></div>' +
+      '<div class="kv"><span class="muted">Топливо</span><b>' +
+      (f.abstract ? 'не учитывается' : f.fuel.toFixed(1) + ' / ' + hull.tank + ' т') + '</b></div>' +
+      '<div class="kv"><span class="muted">Экипаж</span><b>' + f.crew + ' чел.</b></div>' +
+      '<div class="kv"><span class="muted">Скорость</span><b>' +
+      (hull.vHex != null ? hull.vHex + ' гекс/ч' : '—') + '</b></div>' +
+      (fromP ? '<div class="kv"><span class="muted">Откуда</span><b>' + fromP.name + '</b></div>' : '') +
+      (toP ? '<div class="kv"><span class="muted">Куда</span><b>' + toP.name + '</b></div>' : '') +
+      cargoHtml +
+      '</div>' +
+      (f.mission === 'demo'
+        ? '<div class="small muted" style="margin-top:8px">Демонстрационный корабль: логический путь по гексам, на экране — прямой луч и таймер.</div>'
+        : '');
     openModal(html);
   }
 
@@ -3190,6 +3260,10 @@
         const w = unprojectPoint(p.x, p.y, hcx, hcy);
         const R = Math.min(view.w, view.h) * 0.42 / (OUTER_RING * 1.5 + 0.5);
 
+        // клик по кораблю — карточка флота
+        const fh = findHit(fleetHits, p.x, p.y);
+        if (fh) { openFleetCard(fh.id); return; }
+
         // клик по ядру чёрной дыры — карточка
         if (galaxy.kind[hexViewIdx] === D.KIND.BLACKHOLE && galaxy.bhRing[hexViewIdx] === 0) {
           const rr = R * 0.62 * hexZoom;
@@ -3377,6 +3451,11 @@
       GM.TRAVEL.spawnDemoFleets(state, hexViewIdx, 3);
       state.speed = 600;
       speedButtons();
+    }
+    // отладка карточки корабля: ?fleetcard=1
+    if (params.get('fleetcard') === '1' && state.fleets && state.fleets.length) {
+      const fid = state.fleets[0].id;
+      setTimeout(() => openFleetCard(fid), 300);
     }
     // отладка: ?yaw=0.6 — повернуть вид гекса
     if (params.has('yaw')) hexYaw = Number(params.get('yaw')) || 0;
