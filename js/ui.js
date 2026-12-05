@@ -688,10 +688,10 @@
       ctx.fillStyle = glow;
       ctx.fillRect(-6000, -6000, 12000, 12000);
 
-      // аккреционный диск — лежит в плоскости стола, поворачивается вместе с сеткой
+      // аккреционный диск статичен: при вращении гекса он остаётся на месте
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(hexYaw - 0.35);
+      ctx.rotate(-0.35);
       ctx.scale(1, 0.30 * (HEX_TILT / 0.62));
       const disc = ctx.createRadialGradient(0, 0, R * 0.8, 0, 0, R * 4);
       disc.addColorStop(0, 'rgba(255,200,120,0.85)');
@@ -700,9 +700,9 @@
       ctx.fillStyle = disc;
       ctx.beginPath(); ctx.arc(0, 0, R * 4, 0, 6.2832); ctx.fill();
 
-      // горячие сгустки в диске — по ним видно вращение
+      // горячие сгустки в диске — статичные
       for (let k = 0; k < 3; k++) {
-        const a = hexYaw * 1.0 + k * 2.094;
+        const a = 0.6 + k * 2.094;
         const rr = R * (1.5 + k * 0.55);
         const hx = Math.cos(a) * rr, hy = Math.sin(a) * rr;
         const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, R * 0.7);
@@ -1620,6 +1620,19 @@
     openModal(html);
     const cv = $('inspectStar');
     if (cv) drawStarPreview(cv, st);
+  }
+
+  function openHexCellCard(q, r) {
+    const col = hexViewIdx % galaxy.cols;
+    const row = (hexViewIdx / galaxy.cols) | 0;
+    const html = '<h2>Пустой гекс</h2>' +
+      '<div class="sub">Клетка ' + q + ':' + r + ' · большой гекс ' + col + ':' + row + '</div>' +
+      '<div class="block">' +
+      '<div class="kv"><span class="muted">Содержимое</span><b>пусто</b></div>' +
+      '<div class="kv"><span class="muted">Координаты</span><b>' + q + ':' + r + '</b></div>' +
+      '</div>' +
+      '<div class="small muted" style="margin-top:8px">Сюда можно будет отправлять корабли и строить объекты.</div>';
+    openModal(html);
   }
 
   function openBlackHoleCard(hexIdx) {
@@ -2932,7 +2945,13 @@
           const d = (c.x - w.x) ** 2 + (c.y - w.y) ** 2;
           if (d < bd) { bd = d; best = c; }
         }
-        if (best && best.nb != null && best.nb >= 0) openHexView(best.nb);
+        if (best && best.nb != null && best.nb >= 0) { openHexView(best.nb); return; }
+
+        // клик по клетке мини-сетки — карточка клетки
+        const cell = worldToAxial(w.x, w.y, hcx, hcy, R);
+        if (Math.max(Math.abs(cell.q), Math.abs(cell.r), Math.abs(cell.q + cell.r)) <= HEX_VIEW_RINGS) {
+          openHexCellCard(cell.q, cell.r);
+        }
       } else if (viewMode === 'system') {
         const hit = findHit(sysPlanetHits, p.x, p.y);
         if (hit) {
