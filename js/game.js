@@ -9,6 +9,7 @@
 
   const D = (typeof module === 'object' && module.exports) ? require('./data.js') : root.DATA;
   const GEN = (typeof module === 'object' && module.exports) ? require('./gen.js') : root.GEN;
+  const TRAVEL = (typeof module === 'object' && module.exports) ? require('./travel.js') : root.TRAVEL;
   const CFG = D.CONFIG;
 
   const BOT_A = [
@@ -60,6 +61,9 @@
       colonies: new Map(),        // planetId -> colony
       owners: new Map(),          // planetId -> factionId
       expeditions: [],
+      fleets: [],                 // активные флоты (см. travel.js)
+      wrecks: [],                 // обломки
+      travelEvents: [],
       queueEvents: [],
       log: [],
       advice: [],
@@ -425,6 +429,40 @@
     }
   }
 
+  // ---------- События флотов ----------
+  function processTravelEvents(state) {
+    const evs = state.travelEvents;
+    if (!evs || !evs.length) return;
+    for (const e of evs) {
+      const f = e.fleet;
+      if (e.type === 'arrived' && f) {
+        if (f.mission === 'colonize') {
+          const planet = planetOf(state, f.toPlanetId);
+          if (planet && !state.owners.has(planet.id)) {
+            planet.hab = Math.max(planet.hab, 0.2);
+            makeColony(state, planet, f.owner, f.owner === 0 ? 300 : 2500,
+              f.owner === 0 ? { habitat: 1 } : { habitat: 2, mine: 1, farm: 1, power: 1 });
+            if (f.owner === 0) {
+              state.stats.colonized++;
+              pushLog(state, '🏙 Колония основана: ' + planet.name + ' (' + planet.typeName + ')', 'colony');
+            }
+          }
+        } else if (f.owner === 0) {
+          const planet = planetOf(state, f.toPlanetId);
+          pushLog(state, '🚀 Флот прибыл: ' + (planet ? planet.name : 'орбита'), 'expedition');
+        }
+      } else if (e.type === 'wreck' && f && f.owner === 0) {
+        pushLog(state, '💥 Флот потерян: ' + (e.reason || 'авария'), 'expedition');
+      } else if (e.type === 'stranded' && f && f.owner === 0) {
+        pushLog(state, '⚠ Флот дрейфует без топлива', 'expedition');
+      } else if (e.type === 'escaped' && f && f.owner === 0) {
+        pushLog(state, '🌀 Флот вырвался из кольца чёрной дыры', 'expedition');
+      }
+    }
+    evs.length = 0;
+    state.fleets = state.fleets.filter(f => !(f.done || f.dead));
+  }
+
   function economyTick(state, dt) {
     state.t += dt;
 
@@ -513,13 +551,19 @@
     state.player.res.money = Math.max(-5000, state.player.res.money);
     for (const k in state.player.res) if (state.player.res[k] < 0) state.player.res[k] = 0;
 
-    // экспедиции
+    // экспедиции (старый механизм)
     for (let i = state.expeditions.length - 1; i >= 0; i--) {
       const e = state.expeditions[i];
       if (state.t >= e.arriveT) {
         state.expeditions.splice(i, 1);
         finishExpedition(state, e);
       }
+    }
+
+    // флоты: движение по трём масштабам
+    if (TRAVEL) {
+      TRAVEL.advance(state, dt);
+      processTravelEvents(state);
     }
 
     // ИИ
@@ -659,6 +703,12 @@
     pushLog(state, '🏙 Колония основана: ' + planet.name + ' (' + planet.typeName + ')', 'colony');
   }
 
+  // ---------- Флоты ----------
+  function sendFleet(state, spec) {
+    if (!TRAVEL) return { ok: false, why: 'Модуль полётов не загружен' };
+    return TRAVEL.launch(state, spec);
+  }
+
   // ---------- Дипломатия (упрощённо) ----------
   function relation(state, botId) {
     const v = state.player.relations[botId];
@@ -739,8 +789,19 @@
       if (!star.planets.length) continue;
       const p = star.planets[Math.floor(Math.random() * star.planets.length)];
       if (state.owners.has(p.id)) continue;
+      if (state.fleets.some(f => f.owner === bot.id && f.toPlanetId === p.id && !f.done && !f.dead)) continue;
       if (!habitableForRace({ env: 'land', size: 'medium' }, p)) continue;
-      makeColony(state, p, bot.id, 2500, { habitat: 2, mine: 1, farm: 1, power: 1 });
+      if (TRAVEL) {
+        TRAVEL.launch(state, {
+          owner: bot.id,
+          hull: 'colony',
+          fromPlanetId: src.planetId,
+          toPlanetId: p.id,
+          mission: 'colonize'
+        });
+      } else {
+        makeColony(state, p, bot.id, 2500, { habitat: 2, mine: 1, farm: 1, power: 1 });
+      }
     }
   }
 
@@ -864,12 +925,14 @@
     const owners = [];
     state.owners.forEach((v, k) => owners.push([k, v]));
     return {
-      v: 2,
+      v: 3,
       seed: state.seed, t: state.t, day: state.day, speed: state.speed,
       player: state.player,
       bots: state.bots,
       colonies, owners,
       expeditions: state.expeditions,
+      fleets: state.fleets || [],
+      wrecks: state.wrecks || [],
       log: state.log,
       advice: state.advice,
       scoreHistory: state.scoreHistory,
@@ -879,7 +942,7 @@
   }
 
   function deserialize(save) {
-    if (!save || save.v !== 2) return null;
+    if (!save || (save.v !== 2 && save.v !== 3)) return null;
     const state = createGame(save.seed);
     state.t = save.t;
     state.day = save.day;
@@ -894,6 +957,12 @@
     }
     state.owners = new Map(save.owners);
     state.expeditions = save.expeditions || [];
+    state.fleets = save.fleets || [];
+    state.wrecks = save.wrecks || [];
+    state.travelEvents = [];
+    state._travelId = 0;
+    for (const f of state.fleets) if (f.id > state._travelId) state._travelId = f.id;
+    for (const w of state.wrecks) if (w.id > state._travelId) state._travelId = w.id;
     state.log = save.log || [];
     state.advice = save.advice || [];
     state.scoreHistory = save.scoreHistory || [];
@@ -907,6 +976,7 @@
     createGame, startGame, advance, serialize, deserialize,
     foundPlayerHome,
     build, colonize, canColonize, canBuild, buyTech,
+    sendFleet, TRAVEL,
     requestPermission, forceCapture,
     colonyAt, ownerOf, factionName, factionColor, relation, changeRelation,
     playerColonies, scoreOf, playerStats, netRates, incomeRates,
