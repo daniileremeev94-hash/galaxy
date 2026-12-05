@@ -61,8 +61,9 @@
   let hexYaw = 0;
   let hexZoom = 1;
   let sysYaw = 0;                 // поворот вида звезды
+  let sysZoom = 1;                // зум вида звезды
   const HEX_TILT = 0.62;          // сжатие по вертикали (1 = вид сверху)
-  const OUTER_RING = 5;           // внешнее кольцо — 30 гексов соседних больших клеток
+  const OUTER_RING = 4;           // внешнее кольцо туманных гексов: 24 клетки
   let hexLabels = [];             // подписи, которые рисуем вне 3D-трансформа
   
   let pendingRace = { env: 'land', size: 'medium' };
@@ -583,7 +584,7 @@
   // ======================================================================
   //  Уровень «Гекс»: 61 мини-гекс, звёзды и декоративные планеты
   // ======================================================================
-  const HEX_VIEW_RINGS = 4;
+  const HEX_VIEW_RINGS = 3;
 
   function axialToScreen(q, r, R, cx, cy) {
     return { x: cx + R * SQRT3 * (q + r / 2), y: cy + R * 1.5 * r };
@@ -1003,12 +1004,9 @@
       }
     }
 
-    // внешнее кольцо: 30 гексов соседних больших клеток, под туманом.
-    // 6 секторов по 5 клеток, у каждого сектора своя рамка и лёгкая подсветка.
+    // внешнее кольцо: 24 туманных гекса (6 сторон по 5 клеток, углы общие).
     const outer = buildOuterRing(cx, cy, R);
     const cellKey = (q, r) => q + ',' + r;
-    const sectorOf = new Map();
-    for (const c of outer) sectorOf.set(cellKey(c.q, c.r), c.nb);
 
     for (const c of outer) {
       const pts = GEN.hexCorners(c.x, c.y, R * 0.955);
@@ -1026,27 +1024,42 @@
       ctx.stroke();
     }
 
-    // границы секторов: рисуем только рёбра между клетками разных соседей
+    // рамки сторон: каждая сторона — прямая линия из 5 клеток (углы общие)
     const DIRS6 = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
-    ctx.lineWidth = 1.6;
-    for (const c of outer) {
-      if (c.nb < 0) continue;
-      const pts = GEN.hexCorners(c.x, c.y, R * 0.955);
-      for (let i = 0; i < 6; i++) {
-        const dq = DIRS6[i][0], dr = DIRS6[i][1];
-        if (sectorOf.get(cellKey(c.q + dq, c.r + dr)) === c.nb) continue;
-        ctx.strokeStyle = 'rgba(130,180,255,0.26)';
-        ctx.beginPath();
-        ctx.moveTo(pts[i][0], pts[i][1]);
-        ctx.lineTo(pts[(i + 1) % 6][0], pts[(i + 1) % 6][1]);
-        ctx.stroke();
+    const SIDES = [
+      c => c.q === OUTER_RING,
+      c => c.q === -OUTER_RING,
+      c => c.r === OUTER_RING,
+      c => c.r === -OUTER_RING,
+      c => c.q + c.r === OUTER_RING,
+      c => c.q + c.r === -OUTER_RING
+    ];
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(130,180,255,0.20)';
+    for (const side of SIDES) {
+      const cells = outer.filter(side);
+      const inSide = new Set(cells.map(c => cellKey(c.q, c.r)));
+      for (const c of cells) {
+        const pts = GEN.hexCorners(c.x, c.y, R * 0.955);
+        for (let i = 0; i < 6; i++) {
+          if (inSide.has(cellKey(c.q + DIRS6[i][0], c.r + DIRS6[i][1]))) continue;
+          ctx.beginPath();
+          ctx.moveTo(pts[i][0], pts[i][1]);
+          ctx.lineTo(pts[(i + 1) % 6][0], pts[(i + 1) % 6][1]);
+          ctx.stroke();
+        }
       }
     }
 
     ctx.restore();   // объекты ниже — в экранных координатах, чтобы шарики не плющились
 
     if (isHole) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(hexZoom, hexZoom);
+      ctx.translate(-cx, -cy);
       drawBlackHoleView(cx, cy, R, ring);
+      ctx.restore();
       drawHexLabels(cx, cy);
       return;
     }
@@ -1249,10 +1262,9 @@
     const star = galaxy.getStar(sysStarIdx);
     const cx = view.w / 2, cy = view.h / 2 + 8;
     const minDim = Math.min(view.w, view.h);
-    const starR = Math.max(14, minDim * 0.058);
-    const maxOrbit = minDim * 0.44;
+    const starR = Math.max(14, minDim * 0.058) * sysZoom;
+    const maxOrbit = minDim * 0.44 * sysZoom;
     const tilt = 0.42;                     // взгляд чуть сверху
-    const ca = Math.cos(sysYaw), sa = Math.sin(sysYaw);
 
     sysPlanetHits = [];
 
@@ -1262,10 +1274,9 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, view.w, view.h);
 
-    // диск эклиптики (поворачивается вместе с плоскостью)
+    // диск эклиптики — статичен, масштабируется только зумом
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(sysYaw);
     ctx.scale(1, tilt);
     const disc = ctx.createRadialGradient(0, 0, starR * 0.5, 0, 0, maxOrbit * 1.06);
     disc.addColorStop(0, 'rgba(95,125,195,0.12)');
@@ -1278,30 +1289,28 @@
     const planets = star.planets;
     const n = Math.max(1, planets.length);
 
-    // орбиты — тонкие, поворачиваются вместе с плоскостью
+    // орбиты — статичные кольца, масштабируются зумом, не вращаются
     for (let i = 0; i < planets.length; i++) {
       const orbit = starR * 1.7 + (i / n) * (maxOrbit - starR * 1.7);
       ctx.strokeStyle = 'rgba(120,160,225,0.16)';
       ctx.lineWidth = 0.75;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, orbit, orbit * tilt, sysYaw, 0, 6.2832);
+      ctx.ellipse(cx, cy, orbit, orbit * tilt, 0, 0, 6.2832);
       ctx.stroke();
     }
 
-    // положения планет с глубиной (z < 0 — за звездой)
+    // положения планет: вращение сдвигает фазу, но планеты остаются на своих кольцах
     const items = planets.map((p, i) => {
       const orbit = starR * 1.7 + (i / n) * (maxOrbit - starR * 1.7);
       const speed = 0.55 / Math.pow(orbit / starR, 1.5);
-      const ang = animT * speed + i * 2.3999632;
-      const wx = Math.cos(ang) * orbit, wz = Math.sin(ang) * orbit;
-      const rx = wx * ca - wz * sa;
-      const rz = wx * sa + wz * ca;
+      const ang = animT * speed + i * 2.3999632 + sysYaw;
+      const wz = Math.sin(ang) * orbit;
       return {
         p: p,
-        x: cx + rx,
-        y: cy + rz * tilt,
-        z: rz,
-        r: Math.max(3.2, minDim * 0.011) * planetSize(p)
+        x: cx + Math.cos(ang) * orbit,
+        y: cy + wz * tilt,
+        z: wz,
+        r: Math.max(3.2, minDim * 0.011) * planetSize(p) * sysZoom
       };
     });
 
@@ -1404,6 +1413,7 @@
     viewMode = 'system';
     sysStarIdx = starIdx;
     sysYaw = 0;
+    sysZoom = 1;
     setViewBar();
     requestRender();
   }
@@ -2968,9 +2978,10 @@
         }
         if (best && best.nb != null && best.nb >= 0) { openHexView(best.nb); return; }
 
-        // клик по клетке мини-сетки — карточка клетки
+        // клик по клетке мини-сетки — карточка только в пустом гексе
+        const emptyHex = galaxy.kind[hexViewIdx] === D.KIND.STAR && galaxy.hexStarsList(hexViewIdx).length === 0;
         const cell = worldToAxial(w.x, w.y, hcx, hcy, R);
-        if (Math.max(Math.abs(cell.q), Math.abs(cell.r), Math.abs(cell.q + cell.r)) <= HEX_VIEW_RINGS) {
+        if (emptyHex && Math.max(Math.abs(cell.q), Math.abs(cell.r), Math.abs(cell.q + cell.r)) <= HEX_VIEW_RINGS) {
           openHexCellCard(cell.q, cell.r);
         }
       } else if (viewMode === 'system') {
@@ -2997,6 +3008,11 @@
     const p = localPos(e);
     if (viewMode === 'hex') {
       hexZoom = clamp(hexZoom * Math.exp(-e.deltaY * 0.0012), 0.7, 1.8);
+      requestRender();
+      return;
+    }
+    if (viewMode === 'system') {
+      sysZoom = clamp(sysZoom * Math.exp(-e.deltaY * 0.0012), 0.6, 1.8);
       requestRender();
       return;
     }
@@ -3125,6 +3141,8 @@
     // отладка: ?yaw=0.6 — повернуть вид гекса
     if (params.has('yaw')) hexYaw = Number(params.get('yaw')) || 0;
     if (params.has('syaw')) sysYaw = Number(params.get('syaw')) || 0;
+    if (params.has('hzoom')) hexZoom = clamp(Number(params.get('hzoom')) || 1, 0.5, 2.5);
+    if (params.has('szoom')) sysZoom = clamp(Number(params.get('szoom')) || 1, 0.5, 2.5);
     if (params.has('z')) {
       userMovedMap = true;
       view.zoom = clamp(Number(params.get('z')) || 4, 0.3, 12);
