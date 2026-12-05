@@ -63,7 +63,7 @@
   let sysYaw = 0;                 // поворот вида звезды
   let sysZoom = 1;                // зум вида звезды
   const HEX_TILT = 0.62;          // сжатие по вертикали (1 = вид сверху)
-  const OUTER_RING = 4;           // внешнее кольцо туманных гексов: 24 клетки
+  const OUTER_RING = 5;           // туманное кольцо: 24 гекса, по 4 на сторону (углы убраны)
   let hexLabels = [];             // подписи, которые рисуем вне 3D-трансформа
   
   let pendingRace = { env: 'land', size: 'medium' };
@@ -582,9 +582,9 @@
   }
 
   // ======================================================================
-  //  Уровень «Гекс»: 61 мини-гекс, звёзды и декоративные планеты
+  //  Уровень «Гекс»: 61 родной мини-гекс + 24 туманных по краям, звёзды
   // ======================================================================
-  const HEX_VIEW_RINGS = 3;
+  const HEX_VIEW_RINGS = 4;
 
   function axialToScreen(q, r, R, cx, cy) {
     return { x: cx + R * SQRT3 * (q + r / 2), y: cy + R * 1.5 * r };
@@ -634,7 +634,9 @@
     return { q: rx, r: rz };
   }
 
-  // какие 30 клеток внешнего кольца и какому соседнему большому гексу принадлежат
+  // клетки туманного кольца (радиус OUTER_RING) и их соседний большой гекс.
+  // Углы (две координаты на радиусе) не создаём: иначе клетка попадает
+  // сразу в два сектора и ломает логику переходов.
   function buildOuterRing(cx, cy, R) {
     const out = [];
     const nbs = GEN.neighbors(hexViewIdx % galaxy.cols, (hexViewIdx / galaxy.cols) | 0, galaxy.cols, galaxy.rows);
@@ -652,6 +654,11 @@
     for (let q = -OUTER_RING; q <= OUTER_RING; q++) {
       for (let r = -OUTER_RING; r <= OUTER_RING; r++) {
         if (Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) !== OUTER_RING) continue;
+        // угловые клетки: на радиусе две координаты одновременно — пропускаем
+        const onRadius = (Math.abs(q) === OUTER_RING ? 1 : 0) +
+          (Math.abs(r) === OUTER_RING ? 1 : 0) +
+          (Math.abs(q + r) === OUTER_RING ? 1 : 0);
+        if (onRadius > 1) continue;
         const p = axialToScreen(q, r, R, cx, cy);
         const a = Math.atan2(p.y - cy, p.x - cx);
         let best = 0, bd = 1e9;
@@ -1004,7 +1011,7 @@
       }
     }
 
-    // внешнее кольцо: 24 туманных гекса (6 сторон по 5 клеток, углы общие).
+    // туманное кольцо: 24 гекса (по 4 на сторону, без углов)
     const outer = buildOuterRing(cx, cy, R);
     const cellKey = (q, r) => q + ',' + r;
 
@@ -1024,7 +1031,7 @@
       ctx.stroke();
     }
 
-    // рамки сторон: каждая сторона — прямая линия из 5 клеток (углы общие)
+    // рамки сторон: каждая сторона — прямая линия из 4 клеток (без углов)
     const DIRS6 = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
     const SIDES = [
       c => c.q === OUTER_RING,
