@@ -101,9 +101,26 @@ window.window = window;
 window.self = window;
 window.globalThis = window;
 
+// Браузерный Image: заглушка, чтобы фоны систем не роняли загрузку ui.js
+class FakeImage {
+  constructor() {
+    this.width = 0;
+    this.height = 0;
+    this.naturalWidth = 0;
+    this.naturalHeight = 0;
+    this.complete = false;
+    this.onload = null;
+    this.onerror = null;
+    this._src = '';
+  }
+  set src(v) { this._src = v; }
+  get src() { return this._src; }
+}
+
 const sandbox = Object.assign({}, window, {
   document,
   console,
+  Image: FakeImage,
   setTimeout: window.setTimeout,
   clearTimeout: window.clearTimeout,
   setInterval: window.setInterval,
