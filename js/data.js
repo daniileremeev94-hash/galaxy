@@ -194,8 +194,8 @@
     { key: 'orangeDwarf', name: 'Оранжевый карлик', color: '#ffab5c', temp: 4500,  lum: 0.4 },
     { key: 'giant',       name: 'Гигант',           color: '#ffcf8a', temp: 4500,  lum: 50 },
     { key: 'subgiant',    name: 'Субгигант',        color: '#ffe6b8', temp: 5200,  lum: 5 },
-    { key: 'supergiant',  name: 'Сверхгигант',      color: '#9fdcff', temp: 3800,  lum: 300 },
-    { key: 'hypergiant',  name: 'Гипергигант',      color: '#c7b3ff', temp: 4200,  lum: 800 }
+    { key: 'supergiant',  name: 'Сверхгигант',      color: '#9fdcff', temp: 15000, lum: 300 },
+    { key: 'hypergiant',  name: 'Гипергигант',      color: '#c7b3ff', temp: 22000, lum: 800 }
   ];
 
   // ---------- Расы ----------

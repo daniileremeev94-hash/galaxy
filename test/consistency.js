@@ -1,0 +1,152 @@
+/* Проверка логики объектов: планеты, карлики, спутники, звёзды.
+   Правило простое: параметры тела не должны противоречить друг другу
+   и картинке, которую для него выберет js/planet-art.js.
+
+   Запуск: node test/consistency.js [число звёзд] */
+const assert = require('node:assert/strict');
+const D = require('../js/data.js');
+const GEN = require('../js/gen.js');
+const ART = require('../js/planet-art.js');
+
+const SEED = process.argv[2] || 'consistency';
+const STARS = Number(process.argv[3] || 1500);
+
+const g = GEN.generate(SEED);
+
+const problems = [];
+const stats = {
+  planets: 0, dwarfs: 0, moons: 0, stars: 0,
+  byType: new Map(), byArt: new Map(), byAtmo: new Map(), tempBuckets: new Map()
+};
+
+function bucket(t) {
+  if (t < -100) return '< -100';
+  if (t < 0) return '-100…0';
+  if (t < 100) return '0…100';
+  if (t < 300) return '100…300';
+  if (t < 600) return '300…600';
+  return '> 600';
+}
+
+function bump(map, key) { map.set(key, (map.get(key) || 0) + 1); }
+
+function bad(msg) {
+  if (problems.length < 400) problems.push(msg);
+}
+
+function checkPlanet(p, star) {
+  stats.planets++;
+  bump(stats.byType, p.typeKey);
+  bump(stats.byArt, ART.artType(p));
+  bump(stats.byAtmo, D.ATMOSPHERES[p.atmo] ? D.ATMOSPHERES[p.atmo].key : 'bad:' + p.atmo);
+  bump(stats.tempBuckets, bucket(p.temperature));
+
+  // 1. диапазоны полей
+  assert.ok(Number.isFinite(p.temperature), 'температура не число: ' + p.id);
+  assert.ok(p.temperature >= -230 && p.temperature <= 1200, 'температура вне диапазона: ' + p.name + ' ' + p.temperature);
+  assert.ok(p.tempMin <= p.temperature && p.temperature <= p.tempMax, 'tempMin/tempMax не охватывают температуру: ' + p.name);
+  assert.ok(p.hab >= 0 && p.hab <= 1, 'пригодность вне 0..1: ' + p.name + ' ' + p.hab);
+  assert.ok(p.mass > 0 && p.massLeft >= 0 && p.massLeft <= p.mass, 'масса странная: ' + p.name);
+  assert.ok(D.ATMOSPHERES[p.atmo], 'неизвестная атмосфера: ' + p.name);
+  for (const [k, v] of Object.entries(p.deposits)) {
+    assert.ok(D.RES_BY_KEY[k], 'неизвестный ресурс в залежах: ' + k);
+    assert.ok(v >= 0.2 && v <= 1.5, 'запас ресурса вне 0.2..1.5: ' + p.name + ' ' + k + ' ' + v);
+  }
+
+  const atmoKey = D.ATMOSPHERES[p.atmo].key;
+  const art = ART.artType(p);
+
+  // 2. пригодная атмосфера — только в жидком диапазоне воды
+  if (atmoKey === 'breathable' && (p.temperature < 0 || p.temperature > 100)) {
+    bad(`«пригодная» атмосфера при ${p.temperature} °C: ${p.name} (${p.typeName})`);
+  }
+
+  // 3. пригодность не может быть больше нуля там, где нет условий для жизни
+  const habitable = atmoKey === 'breathable' && p.temperature >= 0 && p.temperature <= 100
+    && p.typeKey !== 'gasGiant' && p.typeKey !== 'solidGiant' && !p.isDwarf;
+  if (p.hab > 0.2 && !habitable) {
+    bad(`пригодность ${p.hab.toFixed(2)}, хотя условий нет (${p.temperature} °C, ${atmoKey}): ${p.name} (${p.typeName})`);
+  }
+  if (p.hab > 0 && !habitable) bad(`пригодность ${p.hab.toFixed(2)} без условий: ${p.name}`);
+  if (habitable && p.hab <= 0) bad(`условия есть, а пригодность 0: ${p.name} (${p.typeName})`);
+
+  // 4. картинка соответствует типу и температуре
+  if ((p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant') && art !== ART.DIR[p.typeKey]) {
+    bad(`гигант нарисован как ${art}: ${p.name}`);
+  }
+  if (art === 'frozen' && p.temperature > 20) bad(`лёд при ${p.temperature} °C: ${p.name}`);
+  if (art === 'lava' && p.temperature < 300) bad(`лава при ${p.temperature} °C: ${p.name}`);
+  if ((art === 'ocean' || art === 'continental') && (p.temperature < -20 || p.temperature > 260)) {
+    bad(`${art}-планета при ${p.temperature} °C: ${p.name} (${p.typeName})`);
+  }
+  if (art === 'desert' && p.temperature < -20) bad(`пустыня при ${p.temperature} °C: ${p.name}`);
+
+  // 5. карлики не должны называться океанами/материками и не имеют атмосферы
+  if (p.isDwarf) {
+    stats.dwarfs++;
+    if (p.typeKey === 'ocean' || p.typeKey === 'continental') {
+      bad(`карликовая планета с типом «${p.typeName}»: ${p.name}`);
+    }
+    if (p.atmo !== 0) bad(`у карликовой планеты атмосфера «${atmoKey}»: ${p.name}`);
+  }
+
+  // 6. спутники
+  for (const m of p.moons) {
+    stats.moons++;
+    assert.ok(['barren', 'frozen', 'ocean', 'continental', 'lava'].includes(m.typeKey), 'странный тип спутника: ' + m.typeKey);
+    if ((m.typeKey === 'ocean' || m.typeKey === 'continental') && (m.temperature < -20 || m.temperature > 100)) {
+      bad(`спутник «${m.typeName}» при ${m.temperature} °C у ${p.name}`);
+    }
+    if (m.typeKey === 'lava' && m.temperature < 200) bad(`лавовый спутник при ${m.temperature} °C у ${p.name}`);
+    if (m.typeKey === 'frozen' && m.temperature > 0) bad(`мёрзлый спутник при ${m.temperature} °C у ${p.name}`);
+  }
+}
+
+// --- звёзды ---
+for (let i = 0; i < STARS; i++) {
+  const st = g.getStar(i);
+  stats.stars++;
+  const cls = D.STAR_CLASSES[st.classIdx];
+  assert.equal(st.temperature, cls.temp, 'температура звезды не совпадает с классом: ' + st.name);
+
+  // цвет должен соответствовать температуре: <4000 — тёплый, >9000 — голубой
+  const [r, gg, b] = st.color.match(/\w\w/g).map(h => parseInt(h, 16));
+  if (st.temperature <= 4000 && b > r + 40) bad(`звезда ${cls.name} при ${st.temperature} K нарисована голубой (${st.color}): ${st.name}`);
+  if (st.temperature >= 9000 && r > b) bad(`звезда ${st.className} при ${st.temperature} K нарисована тёплой (${st.color}): ${st.name}`);
+
+  for (const p of st.planets) checkPlanet(p, st);
+  for (const p of st.dwarfs) checkPlanet(p, st);
+}
+
+// --- отчёт ---
+const pct = (n) => (100 * n / stats.planets).toFixed(1) + '%';
+console.log(`\nПроверено: ${stats.stars} звёзд, ${stats.planets} планет, ${stats.dwarfs} карликов, ${stats.moons} спутников\n`);
+
+console.log('типы планет:');
+[...stats.byType.entries()].sort((a, b) => b[1] - a[1]).forEach(([k, n]) => console.log(`  ${k.padEnd(12)} ${String(n).padStart(6)}  ${pct(n)}`));
+
+console.log('\nспрайты:');
+[...stats.byArt.entries()].sort((a, b) => b[1] - a[1]).forEach(([k, n]) => console.log(`  ${k.padEnd(12)} ${String(n).padStart(6)}  ${pct(n)}`));
+
+console.log('\nатмосферы:');
+[...stats.byAtmo.entries()].sort((a, b) => b[1] - a[1]).forEach(([k, n]) => console.log(`  ${k.padEnd(12)} ${String(n).padStart(6)}  ${pct(n)}`));
+
+console.log('\nтемпературы:');
+['< -100', '-100…0', '0…100', '100…300', '300…600', '> 600'].forEach(k => {
+  const n = stats.tempBuckets.get(k) || 0;
+  console.log(`  ${k.padEnd(10)} ${String(n).padStart(6)}  ${pct(n)}`);
+});
+
+console.log(`\nпротиворечий: ${problems.length}`);
+problems.slice(0, 25).forEach(t => console.log('  • ' + t));
+if (problems.length > 25) console.log(`  … ещё ${problems.length - 25}`);
+
+if (process.env.CONS_JSON) {
+  require('fs').writeFileSync(process.env.CONS_JSON, JSON.stringify({ problems, stats: {
+    planets: stats.planets, dwarfs: stats.dwarfs, moons: stats.moons, stars: stats.stars,
+    byType: [...stats.byType], byArt: [...stats.byArt], byAtmo: [...stats.byAtmo],
+    tempBuckets: [...stats.tempBuckets]
+  } }, null, 1));
+}
+assert.equal(problems.length, 0, 'найдены противоречия между параметрами и картинкой');
+console.log('\nOK: параметры и картинки согласованы');

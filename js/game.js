@@ -262,8 +262,8 @@
   }
 
   // ---------- Пригодность для жизни ----------
-  const HAB_TEMP_MIN = 100;
-  const HAB_TEMP_MAX = 200;
+  const HAB_TEMP_MIN = 0;
+  const HAB_TEMP_MAX = 100;
 
   function atmosphereOf(planet) {
     if (!planet || planet.atmo == null) return D.ATMOSPHERES[0];

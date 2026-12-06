@@ -1580,38 +1580,11 @@
     return out;
   }
 
-  const PLANET_ART_DIR = {
-    continental: 'continental', ocean: 'ocean', desert: 'desert',
-    frozen: 'frozen', gasGiant: 'gas-giant', solidGiant: 'solid-giant',
-    metal: 'metal', airless: 'airless', lava: 'lava'
-  };
-
-  // вид планеты: тип + температура + карликовость
-  function planetArtType(p) {
-    if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant') return PLANET_ART_DIR[p.typeKey];
-    if (p.isDwarf) {
-      const dep = p.deposits || {};
-      const rocky = dep.iron || dep.copper || dep.uranium || dep.tungsten || dep.stone;
-      if (p.temperature <= 120) return 'frozen';
-      if (p.temperature >= 400) return 'lava';
-      if (p.temperature <= 220 && (dep.water || dep.oxygen)) return 'frozen';
-      return rocky ? 'airless' : 'desert';
-    }
-    if (p.typeKey === 'metal') return p.temperature >= 700 ? 'lava' : 'metal';
-    if (p.temperature <= 210) return 'frozen';
-    if (p.temperature >= 540) return p.typeKey === 'ocean' ? 'desert' : 'lava';
-    return PLANET_ART_DIR[p.typeKey] || 'desert';
-  }
-
-  function spriteFile(dir, n) {
-    n = 1 + ((n % 24) + 24) % 24;
-    return dir + '-' + (n < 10 ? '0' + n : n) + '.png';
-  }
-
-  function planetSpritePath(p) {
-    const dir = planetArtType(p);
-    return 'sprites/planets/' + dir + '/' + spriteFile(dir, p.id * 7 + 3);
-  }
+  // вид планеты вынесен в js/planet-art.js — он же используется в тестах
+  const ART = window.PLANET_ART;
+  const spriteFile = ART.spriteFile;
+  const planetArtType = ART.artType;
+  const planetSpritePath = ART.spritePath;
 
   const STAR_ART_DIR = {
     whiteDwarf: 'white-dwarf', redDwarf: 'red-dwarf', yellowDwarf: 'yellow',
@@ -1634,19 +1607,8 @@
     return 'sprites/stars/' + dir + '/' + spriteFile(dir, st.index * 11 + 5);
   }
 
-  // атмосфера и температура подкрашивают готовый спрайт
-  function planetSpriteFilter(p) {
-    const atmo = (D.ATMOSPHERES[p.atmo] || {}).key || 'none';
-    const f = [];
-    if (atmo === 'none') f.push('saturate(0.55)', 'brightness(0.88)');
-    else if (atmo === 'thin') f.push('saturate(0.8)', 'brightness(0.96)');
-    else if (atmo === 'toxic') f.push('hue-rotate(35deg)', 'saturate(1.15)');
-    else if (atmo === 'methane') f.push('hue-rotate(70deg)', 'saturate(1.05)');
-    else if (atmo === 'hydrogen') f.push('hue-rotate(-25deg)', 'saturate(0.9)');
-    if (p.temperature >= 500) f.push('sepia(0.14)');
-    else if (p.temperature <= 170) f.push('brightness(1.05)');
-    return f.length ? f.join(' ') : 'none';
-  }
+  // атмосфера и температура подкрашивают готовый спрайт (правила в planet-art.js)
+  const planetSpriteFilter = ART.filter;
 
   function starSpriteFilter(st) {
     const k = starClassKey(st);

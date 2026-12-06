@@ -309,6 +309,20 @@
     for (let i = 0; i < totalStars; i++) { starPlanetStart[i] = acc; acc += planetsPerStar[i]; }
     starPlanetStart[totalStars] = acc;
 
+    // --- 8b. Порядок в системе: металл и камни у звезды, гиганты — на окраине ---
+    // Состав каждой системы сохраняется, меняется только очерёдность орбит.
+    {
+      const ORDER = [1, 2, 3, 0, 5, 4];   // desert, continental, ocean, metal, solidGiant, gasGiant
+      for (let s = 0; s < totalStars; s++) {
+        const start = starPlanetStart[s], n = planetsPerStar[s];
+        if (n < 2) continue;
+        const types = [];
+        for (let k = 0; k < n; k++) types.push(planetType[start + k]);
+        types.sort((a, b) => ORDER[a] - ORDER[b] || a - b);
+        for (let k = 0; k < n; k++) planetType[start + k] = types[k];
+      }
+    }
+
     // --- 9. Ленивое создание тел ---
     const starCache = new Map();
     const planetCache = new Map();
@@ -351,15 +365,13 @@
         const temp = Math.round(hostTemp + (r.next() - 0.5) * 40);
 
         let key;
-        if (hostType === 'gasGiant') {
-          key = temp <= 120 ? 'frozen' : (r.next() < 0.65 ? 'barren' : 'frozen');
-        } else if (temp >= 300) {
-          key = 'lava';
-        } else if (temp <= 120) {
-          key = 'frozen';
-        } else {
+        if (temp >= 300) key = 'lava';
+        else if (temp <= -20) key = 'frozen';
+        else if (temp > 85) key = 'barren';
+        else if (hostType === 'gasGiant') key = r.next() < 0.25 ? 'ocean' : 'barren';
+        else {
           const roll = r.next();
-          key = roll < 0.45 ? 'barren' : roll < 0.68 ? 'ocean' : roll < 0.85 ? 'continental' : 'frozen';
+          key = roll < 0.5 ? 'barren' : roll < 0.72 ? 'ocean' : 'continental';
         }
 
         out.push({
@@ -387,15 +399,16 @@
       const tkey = TYPE_KEYS[typeCode];
 
       const massBase = ptype.mass;
-      const mass = Math.round(massBase[0] + rndP.next() * (massBase[1] - massBase[0]));
-      const massLeft = isDwarf ? Math.round(mass * 0.02) : mass;
+      let mass = Math.round(massBase[0] + rndP.next() * (massBase[1] - massBase[0]));
+      if (isDwarf) mass = Math.round(mass * 0.06);   // карлик — маленькое тело
+      const massLeft = mass;
 
-      // расстояние и температура
+      // расстояние и температура: ближние планеты раскалены, дальние — ледяные
       const starInfo = D.STAR_CLASSES[starClass[starIdx]];
-      const distance = 0.2 + index * 0.18 + rndP.next() * 0.05;
+      const distance = 0.25 + index * 0.22 + rndP.next() * 0.08;
       const greenhouse = { desert: 40, continental: 15, ocean: 30, metal: 0, gasGiant: 5, solidGiant: -10 }[tkey] || 0;
-      let temp = 278 * Math.pow(starInfo.lum, 0.25) / Math.sqrt(distance) + greenhouse;
-      temp = Math.max(-220, Math.min(1200, Math.round(temp)));
+      let temp = 278 * Math.pow(starInfo.lum, 0.25) / Math.sqrt(distance) - 273 + greenhouse;
+      temp = Math.max(-230, Math.min(1200, Math.round(temp)));
 
       const pool = (RAW_POOL[tkey] || RAW_POOL.desert).filter(k => k !== 'salt' && k !== 'titaniumOre');
       const depositCount = 3 + rndP.int(4);
@@ -412,9 +425,10 @@
 
       const moons = makeMoons(id, tkey, temp, name);
 
-      // атмосфера: для жизни нужен пригодный состав газов
+      // атмосфера зависит от температуры: пригодная — только в жидком диапазоне
       const rndA = rngFor(seed, 'atmo', starIdx, index, isDwarf ? 'd' : 'p');
       const atmoRoll = rndA.next();
+      const mild = temp >= 0 && temp <= 100;
       let atmo = ATMO_INDEX.none;
       if (isDwarf) {
         atmo = ATMO_INDEX.none;
@@ -422,31 +436,35 @@
         atmo = atmoRoll < 0.7 ? ATMO_INDEX.hydrogen : ATMO_INDEX.methane;
       } else if (tkey === 'solidGiant') {
         atmo = atmoRoll < 0.6 ? ATMO_INDEX.thin : ATMO_INDEX.none;
-      } else if (tkey === 'metal') {
-        atmo = atmoRoll < 0.5 ? ATMO_INDEX.thin : atmoRoll < 0.8 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
-      } else if (tkey === 'desert') {
-        atmo = atmoRoll < 0.35 ? ATMO_INDEX.breathable
-          : atmoRoll < 0.6 ? ATMO_INDEX.thin
-            : atmoRoll < 0.8 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
-      } else if (tkey === 'ocean') {
-        atmo = atmoRoll < 0.55 ? ATMO_INDEX.breathable
-          : atmoRoll < 0.7 ? ATMO_INDEX.thin
-            : atmoRoll < 0.9 ? ATMO_INDEX.toxic : ATMO_INDEX.methane;
+      } else if (mild) {
+        const pBreath = tkey === 'continental' ? 0.6 : tkey === 'ocean' ? 0.52 : tkey === 'desert' ? 0.34 : 0.12;
+        atmo = atmoRoll < pBreath ? ATMO_INDEX.breathable
+          : atmoRoll < pBreath + 0.2 ? ATMO_INDEX.thin
+            : atmoRoll < pBreath + 0.32 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
+      } else if (temp > 105) {
+        atmo = atmoRoll < 0.55 ? ATMO_INDEX.toxic
+          : atmoRoll < 0.85 ? ATMO_INDEX.thin : ATMO_INDEX.none;
       } else {
-        atmo = atmoRoll < 0.6 ? ATMO_INDEX.breathable
-          : atmoRoll < 0.78 ? ATMO_INDEX.thin
-            : atmoRoll < 0.92 ? ATMO_INDEX.toxic : ATMO_INDEX.none;
+        atmo = atmoRoll < 0.55 ? ATMO_INDEX.none
+          : atmoRoll < 0.88 ? ATMO_INDEX.thin : ATMO_INDEX.toxic;
       }
+
+      // пригодность считается по факту: нужна пригодная атмосфера и жидкая вода
+      const breathable = atmo === ATMO_INDEX.breathable;
+      const habitable = !isDwarf && breathable && temp >= 0 && temp <= 100
+        && tkey !== 'gasGiant' && tkey !== 'solidGiant';
 
       const planet = {
         id, starIdx, index, isDwarf,
-        typeCode, typeKey: ptype.key, typeName: ptype.name,
+        typeCode, typeKey: ptype.key,
+        typeName: isDwarf ? 'Карликовая планета' : ptype.name,
         name,
         mass, massLeft,
         distance, temperature: temp,
         tempMin: Math.round(temp - 12 - Math.abs(temp) * 0.04),
         tempMax: Math.round(temp + 12 + Math.abs(temp) * 0.04),
-        hab: ptype.hab * (isDwarf ? 0.4 : 1),
+        hab: habitable ? ptype.hab : 0,
+        habitable,
         deposits,
         atmo,
         moons,
