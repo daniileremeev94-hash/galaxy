@@ -323,6 +323,61 @@
     };
     const TYPE_KEYS = ['desert', 'continental', 'ocean', 'metal', 'gasGiant', 'solidGiant'];
 
+    // ---------- Крупные спутники ----------
+    const MOON_META = {
+      barren:      { name: 'Пустынный',      color: [150, 146, 140] },
+      frozen:      { name: 'Мёрзлый',        color: [198, 224, 246] },
+      ocean:       { name: 'Океанический',   color: [84, 148, 220] },
+      continental: { name: 'С материками',   color: [104, 168, 128] },
+      lava:        { name: 'Лавовый',        color: [224, 112, 58] }
+    };
+
+    // газовые гиганты: 0..4 спутника размером 0.2..1.9 лун;
+    // планеты земного типа: 14% — 1..2 спутника размером 0.1..1.4 лун
+    function makeMoons(planetId, hostType, hostTemp, hostName) {
+      const r = rngFor(seed, 'moons', planetId);
+      let count = 0;
+      if (hostType === 'gasGiant') {
+        count = r.int(5);
+      } else if (hostType === 'continental' || hostType === 'ocean' || hostType === 'desert' || hostType === 'metal') {
+        if (r.next() < 0.14) count = 1 + r.int(2);
+      }
+
+      const out = [];
+      for (let i = 0; i < count; i++) {
+        const size = hostType === 'gasGiant'
+          ? 0.2 + r.next() * 1.7
+          : 0.1 + r.next() * 1.3;
+        const temp = Math.round(hostTemp + (r.next() - 0.5) * 40);
+
+        let key;
+        if (hostType === 'gasGiant') {
+          key = temp <= 120 ? 'frozen' : (r.next() < 0.65 ? 'barren' : 'frozen');
+        } else if (temp >= 300) {
+          key = 'lava';
+        } else if (temp <= 120) {
+          key = 'frozen';
+        } else {
+          const roll = r.next();
+          key = roll < 0.45 ? 'barren' : roll < 0.68 ? 'ocean' : roll < 0.85 ? 'continental' : 'frozen';
+        }
+
+        out.push({
+          id: planetId * 10 + i,
+          planetId: planetId,
+          index: i,
+          name: hostName + '–' + String.fromCharCode(97 + i),
+          typeKey: key,
+          typeName: MOON_META[key].name,
+          color: MOON_META[key].color,
+          sizeMoon: Math.round(size * 100) / 100,
+          temperature: temp
+        });
+      }
+      return out;
+    }
+
+
     function makePlanet(starIdx, index, isDwarf) {
       const id = starIdx * 20 + index;
       if (planetCache.has(id)) return planetCache.get(id);
@@ -354,6 +409,8 @@
         ? sName + ' d' + (index - 14)
         : sName + ' ' + (ROMAN[index] || (index + 1));
       const suffix = '';
+
+      const moons = makeMoons(id, tkey, temp, name);
 
       // атмосфера: для жизни нужен пригодный состав газов
       const rndA = rngFor(seed, 'atmo', starIdx, index, isDwarf ? 'd' : 'p');
@@ -392,6 +449,7 @@
         hab: ptype.hab * (isDwarf ? 0.4 : 1),
         deposits,
         atmo,
+        moons,
         richnessFactor: 1 + (rndP.next() - 0.5) * 0.2
       };
       planetCache.set(id, planet);

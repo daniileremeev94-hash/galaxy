@@ -216,7 +216,9 @@
           (Math.abs(r) === LOCAL_RING ? 1 : 0) +
           (Math.abs(q + r) === LOCAL_RING ? 1 : 0);
         if (onR > 1) continue;
-        const a = Math.atan2(1.5 * r, SQRT3 * (q + r / 2));
+        // та же раскладка, что и в отрисовке мини-сетки (ui.js): «flat-top»,
+        // иначе сторона из 4 клеток бьётся на два соседних гекса
+        const a = Math.atan2(SQRT3 * (r + q / 2), 1.5 * q);
         let best = -1, bd = 1e9;
         for (let i = 0; i < nbAngles.length; i++) {
           let d = Math.abs(a - nbAngles[i]);

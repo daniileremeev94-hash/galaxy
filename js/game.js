@@ -276,10 +276,11 @@
     if (!atmosphereOf(planet).ok) return false;
     const env = (race && race.env) || 'land';
     const size = (race && race.size) || 'medium';
-    if (planet.typeKey === 'continental') return true;           // материки — для всех
-    if (planet.typeKey === 'ocean') return env === 'water';      // океаны — только водным
-    if (planet.typeKey === 'desert') {                           // пустыни — малым наземным
-      return env === 'land' && size === 'small' && planetHas(planet, 'water');
+    if (planet.typeKey === 'continental') return env !== 'water';       // материки — всем, кроме водных
+    if (planet.typeKey === 'ocean') return env === 'water' || env === 'hybrid'; // океаны — водным и гибридам
+    if (planet.typeKey === 'desert') {                                  // пустыни — малым наземным и гибридам
+      const ok = env === 'hybrid' || (env === 'land' && size === 'small');
+      return ok && planetHas(planet, 'water');
     }
     return false;
   }
@@ -294,9 +295,10 @@
     const size = (race && race.size) || 'medium';
     if (planet.typeKey === 'desert') {
       if (!planetHas(planet, 'water')) return 'Пустыня без воды — жизнь невозможна';
-      if (!(env === 'land' && size === 'small')) return 'Пустыни годятся только малым наземным';
+      if (!(env === 'hybrid' || (env === 'land' && size === 'small'))) return 'Пустыни годятся малым наземным и гибридам';
     }
-    if (planet.typeKey === 'ocean' && env !== 'water') return 'Океаны годятся только водным';
+    if (planet.typeKey === 'ocean' && env !== 'water' && env !== 'hybrid') return 'Океаны годятся водным и гибридам';
+    if (planet.typeKey === 'continental' && env === 'water') return 'Водным нужны океаны, а не материки';
     if (planet.typeKey !== 'continental') return 'Тип планеты не подходит для жизни';
     return 'Планета непригодна';
   }
