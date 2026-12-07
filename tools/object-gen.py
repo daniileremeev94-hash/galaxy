@@ -74,6 +74,24 @@ def fbm(rng, size, octaves, base):
     return acc
 
 
+def ridged(rng, size, octaves, base):
+    acc = None
+    amp, total = 1.0, 0.0
+    w, h = base
+    for _ in range(octaves):
+        layer = noise_layer(rng, max(2, w), max(2, h), size)
+        layer = layer.point(lambda v: 255 - abs(v - 127) * 2)
+        if acc is None:
+            acc, total = layer, amp
+        else:
+            total += amp
+            acc = Image.blend(acc, layer, amp / total)
+        amp *= 0.55
+        w *= 2
+        h *= 2
+    return acc
+
+
 _TILE = {}
 
 
@@ -105,12 +123,149 @@ def sample(buf, u, v):
             (buf[i01 + c] * (1 - fx) + buf[i11 + c] * fx) * fy for c in range(3)]
 
 
-# ---------------------------------------------------------------- планеты
+# ---------- газовые гиганты: полосы, вихри, полярная дымка ----------
+GAS_LOOKS = {
+    'gasGiant': [
+        dict(r=170, storm=(0.50, 0.62, 0.10, 0.040, (198, 104, 64)), spots=6,
+             lut=[(-1.00, (64, 62, 62)), (-0.92, (92, 84, 78)), (-0.84, (124, 110, 98)),
+                  (-0.76, (160, 136, 112)), (-0.68, (204, 176, 142)), (-0.60, (232, 208, 172)),
+                  (-0.52, (198, 158, 116)), (-0.44, (238, 216, 180)), (-0.36, (206, 162, 116)),
+                  (-0.28, (240, 220, 188)), (-0.20, (214, 168, 118)), (-0.12, (244, 226, 196)),
+                  (-0.04, (222, 180, 132)), (0.04, (240, 218, 184)), (0.12, (204, 158, 112)),
+                  (0.20, (236, 212, 176)), (0.28, (192, 146, 104)), (0.36, (228, 202, 168)),
+                  (0.46, (186, 140, 102)), (0.56, (216, 190, 158)), (0.66, (168, 130, 100)),
+                  (0.76, (196, 170, 142)), (0.84, (146, 124, 106)), (0.92, (104, 94, 88)),
+                  (1.00, (72, 70, 70))]),
+        dict(r=150, storm=None, spots=5,
+             lut=[(-1.00, (88, 84, 76)), (-0.90, (132, 122, 108)), (-0.80, (180, 164, 140)),
+                  (-0.70, (226, 212, 188)), (-0.60, (172, 152, 122)), (-0.50, (232, 220, 196)),
+                  (-0.40, (166, 146, 116)), (-0.30, (228, 216, 192)), (-0.20, (170, 150, 120)),
+                  (-0.10, (234, 222, 198)), (0.00, (178, 158, 128)), (0.10, (232, 220, 196)),
+                  (0.20, (168, 148, 118)), (0.30, (228, 216, 192)), (0.40, (172, 152, 122)),
+                  (0.50, (232, 220, 196)), (0.60, (166, 146, 116)), (0.70, (224, 210, 184)),
+                  (0.80, (154, 136, 110)), (0.90, (112, 102, 88)), (1.00, (82, 78, 72))]),
+        dict(r=190, storm=(0.48, 0.55, 0.035, 0.018, (186, 212, 242)), spots=4,
+             lut=[(-1.00, (18, 40, 78)), (-0.90, (26, 56, 104)), (-0.80, (34, 72, 128)),
+                  (-0.70, (44, 88, 148)), (-0.60, (36, 74, 132)), (-0.50, (48, 96, 156)),
+                  (-0.40, (38, 78, 136)), (-0.30, (52, 100, 160)), (-0.20, (42, 84, 142)),
+                  (-0.10, (54, 104, 164)), (0.00, (46, 90, 148)), (0.10, (56, 106, 166)),
+                  (0.20, (44, 86, 144)), (0.30, (52, 100, 158)), (0.40, (40, 80, 138)),
+                  (0.50, (50, 96, 154)), (0.60, (38, 74, 132)), (0.70, (46, 88, 146)),
+                  (0.80, (34, 68, 124)), (0.90, (24, 52, 100)), (1.00, (16, 38, 74))]),
+    ],
+    'solidGiant': [
+        dict(r=172, storm=None, spots=4,
+             lut=[(-1.00, (58, 60, 66)), (-0.88, (84, 88, 96)), (-0.76, (114, 118, 128)),
+                  (-0.64, (140, 144, 154)), (-0.52, (122, 126, 136)), (-0.40, (150, 154, 164)),
+                  (-0.28, (128, 132, 142)), (-0.16, (156, 160, 170)), (-0.04, (134, 138, 148)),
+                  (0.08, (152, 156, 166)), (0.20, (126, 130, 140)), (0.32, (148, 152, 162)),
+                  (0.44, (120, 124, 134)), (0.56, (142, 146, 156)), (0.68, (112, 116, 126)),
+                  (0.80, (92, 96, 104)), (1.00, (60, 62, 68))]),
+        dict(r=152, storm=None, spots=4,
+             lut=[(-1.00, (62, 52, 66)), (-0.86, (88, 74, 94)), (-0.72, (118, 100, 126)),
+                  (-0.58, (140, 120, 148)), (-0.44, (124, 106, 134)), (-0.30, (150, 130, 158)),
+                  (-0.16, (128, 110, 138)), (-0.02, (154, 134, 162)), (0.12, (126, 108, 136)),
+                  (0.26, (148, 128, 156)), (0.40, (120, 102, 130)), (0.54, (142, 122, 150)),
+                  (0.68, (112, 94, 122)), (0.82, (88, 74, 96)), (1.00, (60, 50, 64))]),
+        dict(r=192, storm=None, spots=4,
+             lut=[(-1.00, (70, 58, 44)), (-0.86, (100, 82, 60)), (-0.72, (134, 112, 82)),
+                  (-0.58, (160, 136, 100)), (-0.44, (142, 118, 86)), (-0.30, (170, 146, 108)),
+                  (-0.16, (146, 122, 90)), (-0.02, (176, 152, 114)), (0.12, (144, 120, 88)),
+                  (0.26, (168, 144, 106)), (0.40, (138, 114, 84)), (0.54, (162, 138, 102)),
+                  (0.68, (128, 106, 78)), (0.82, (100, 82, 60)), (1.00, (68, 56, 42))]),
+    ],
+}
+
+
+def interp_lut(lut, t):
+    if t <= lut[0][0]:
+        return lut[0][1]
+    for i in range(1, len(lut)):
+        t0, c0 = lut[i - 1]
+        t1, c1 = lut[i]
+        if t <= t1:
+            k = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return (lerp(c0[0], c1[0], k), lerp(c0[1], c1[1], k), lerp(c0[2], c1[2], k))
+    return lut[-1][1]
+
+
+def gas_map(kind, seed, v):
+    look = GAS_LOOKS[kind][min(v, len(GAS_LOOKS[kind]) - 1)]
+    rng = random.Random(seed)
+    size = (MAP_W, MAP_H)
+
+    warp = fbm(rng, size, 4, (5, 3)).load()
+    streak = ridged(random.Random(seed + 11), size, 4, (48, 6)).load()
+    fine = fbm(random.Random(seed + 21), size, 4, (64, 32)).load()
+    swirl = fbm(random.Random(seed + 31), size, 3, (10, 6)).load()
+
+    eddies = []
+    for i in range(look['spots']):
+        eddies.append((
+            rng.uniform(0.05, 0.95),
+            rng.uniform(0.18, 0.82),
+            rng.uniform(0.02, 0.05),
+            rng.uniform(0.008, 0.020),
+            rng.choice([(232, 206, 172), (198, 158, 116), (176, 128, 92), (214, 190, 160)])
+        ))
+
+    out = bytearray(MAP_W * MAP_H * 3)
+    for x in range(MAP_W):
+        for y in range(MAP_H):
+            u = x / MAP_W
+            vv = y / (MAP_H - 1)
+            lat = (vv - 0.5) * 2.0
+
+            w = (warp[x, y] / 255.0 - 0.5) * 0.12
+            lm = clamp(lat + w, -1, 1)
+            col = interp_lut(look['lut'], lm)
+
+            # вытянутые волокна вдоль широт
+            col = [c * (1.0 + (streak[x, y] / 255.0 - 0.5) * 0.10) for c in col]
+
+            # завихрения
+            sw = (swirl[x, y] / 255.0 - 0.5) * 0.18
+            col = [c * (1.0 + sw) for c in col]
+
+            # маленькие вихри
+            for eu, ev, er, et, ec in eddies:
+                du = (u - eu) * 2.6
+                dv = (vv - ev) * (1.0 / max(et, 0.004)) * 0.06
+                d = math.hypot(du, dv)
+                if d < er * 3.0:
+                    k = max(0.0, 1.0 - d / (er * 3.0)) ** 2
+                    col = [lerp(col[i2], ec[i2], k * 0.55) for i2 in range(3)]
+
+            # большой шторм
+            if look['storm']:
+                su, sv, sr, st, sc = look['storm']
+                du = (u - su)
+                du = (du + 0.5) % 1.0 - 0.5
+                dv = (vv - sv)
+                d = math.hypot(du / sr, dv / st)
+                if d < 1.35:
+                    k = smoothstep(1.35, 0.55, d) * (0.82 + 0.30 * (swirl[x, y] / 255.0))
+                    col = [lerp(col[i2], sc[i2], k) for i2 in range(3)]
+                    rim = smoothstep(1.30, 1.05, d) * smoothstep(0.85, 1.05, d)
+                    col = [lerp(col[i2], 236, rim * 0.30) for i2 in range(3)]
+
+            # полярная дымка
+            haze = smoothstep(0.72, 0.99, abs(lat))
+            if haze > 0.01:
+                col = [lerp(col[i2], (70, 72, 80)[i2], haze * 0.55) for i2 in range(3)]
+
+            g = 1.0 + (fine[x, y] / 255.0 - 0.5) * 0.07
+            i = (y * MAP_W + x) * 3
+            out[i] = int(clamp(col[0] * g, 0, 255))
+            out[i + 1] = int(clamp(col[1] * g, 0, 255))
+            out[i + 2] = int(clamp(col[2] * g, 0, 255))
+    return out
+
 PLANETS = {
     'continental': dict(tiles=('land', 'ocean'), sea=0.42, ocean='ocean',
                         cap=0.55, tint=(1.0, 1.0, 1.0), warm=0.0),
-    'ocean': dict(tiles=('ocean', 'land'), sea=0.80, ocean='ocean',
-                  cap=0.45, tint=(0.96, 1.02, 1.08), warm=0.0),
+    'ocean': dict(tiles=('ocean', 'land'), sea=0.86, ocean='ocean',
+                  cap=0.35, tint=(0.96, 1.02, 1.08), warm=0.0),
     'desert': dict(tiles=('sand', 'land'), sea=0.10, ocean=None,
                    cap=0.55, tint=(1.02, 0.97, 0.90), warm=0.15),
     'frozen': dict(tiles=('ice3', 'ice2'), sea=0.30, ocean=None,
@@ -170,8 +325,8 @@ PLANET_LOOKS = {
     ],
     'gasGiant': [
         dict(pal='jupiter', r=170, bands=((96, 74, 58), (206, 174, 132), (240, 226, 198))),
-        dict(pal='neptune', r=150, bands=((20, 46, 96), (54, 96, 160), (150, 190, 230))),
-        dict(pal='amber', r=190, bands=((90, 60, 30), (190, 140, 80), (234, 206, 166))),
+        dict(pal='saturn', r=150, bands=((20, 46, 96), (54, 96, 160), (150, 190, 230))),
+        dict(pal='neptune', r=190, bands=((90, 60, 30), (190, 140, 80), (234, 206, 166))),
     ],
     'solidGiant': [
         dict(pal='slate', r=172, bands=((52, 56, 64), (110, 116, 126), (176, 182, 192))),
@@ -182,6 +337,8 @@ PLANET_LOOKS = {
 
 
 def planet_map(kind, seed, v):
+    if kind in ('gasGiant', 'solidGiant'):
+        return gas_map(kind, seed, v)
     cfg = PLANETS[kind]
     look = PLANET_LOOKS[kind][v]
     rng = random.Random(seed)
@@ -193,6 +350,21 @@ def planet_map(kind, seed, v):
     warp2 = fbm(random.Random(seed + 31), size, 3, (5, 3)).load()
     gpx = fbm(random.Random(seed + 41), size, 4, (48, 24)).load()
     phase = rng.uniform(0, 6.2832)
+
+    # острова для океанических миров: немного суши, но она должна быть видна
+    islands = []
+    if kind == 'ocean':
+        irng = random.Random(seed + 77)
+        for i in range(6):
+            iu = irng.uniform(0.38, 0.62) if i < 3 else irng.uniform(0.0, 1.0)
+            iv = irng.uniform(0.22, 0.78)
+            rad = irng.uniform(0.040, 0.080)
+            islands.append((iu, iv, 1.0, rad))
+            # второй лепесток, чтобы остров не был ровным эллипсом
+            a = irng.uniform(0, 6.2832)
+            islands.append((iu + math.cos(a) * rad * 0.7,
+                            clamp(iv + math.sin(a) * rad * 0.5, 0.05, 0.95),
+                            0.65, rad * irng.uniform(0.45, 0.7)))
 
     out = bytearray(MAP_W * MAP_H * 3)
 
@@ -240,6 +412,18 @@ def planet_map(kind, seed, v):
                     l2 = (c2[0] * .299 + c2[1] * .587 + c2[2] * .114) / 255.0
                     elev = clamp(elev * 0.7 + l1 * 0.2 + l2 * 0.1, 0, 1)
 
+                    # острова у океанических миров: немного суши, но она должна быть видна
+                    if islands:
+                        for iu, iv, amp, rad in islands:
+                            du = abs(u - iu)
+                            du = min(du, 1.0 - du)
+                            dv = vv - iv
+                            d2 = (du / rad) ** 2 + (dv / (rad * 0.72)) ** 2
+                            if d2 < 2.4:
+                                edge = (macro[x, y] / 255.0 - 0.5) * 0.06
+                                bump = amp * 0.10 * (1.0 - d2 / 2.4) + edge
+                                elev = max(elev, cfg['sea'] - 0.02 + bump)
+
                 sea = cfg['sea']
                 if sea and elev < sea:
                     depth = elev / sea
@@ -247,8 +431,13 @@ def planet_map(kind, seed, v):
                     col = ramp([(i / max(1, len(stops) - 1), c) for i, c in enumerate(stops)], depth)
                     # блик мелководья
                     if depth > 0.85:
-                        k = (depth - 0.85) / 0.15 * 0.35
-                        col = (lerp(col[0], 120, k), lerp(col[1], 180, k), lerp(col[2], 190, k))
+                        k = (depth - 0.85) / 0.15 * (0.12 if kind == 'ocean' else 0.35)
+                        tgt = (48, 120, 140) if kind == 'ocean' else (120, 180, 190)
+                        col = (lerp(col[0], tgt[0], k), lerp(col[1], tgt[1], k), lerp(col[2], tgt[2], k))
+                    # океан: течения
+                    if kind == 'ocean':
+                        cur = (warp1[x, y] / 255.0 - 0.5) * 0.10
+                        col = (col[0] * (1 + cur), col[1] * (1 + cur), col[2] * (1 + cur * 0.8))
                 else:
                     t = clamp((elev - sea) / max(1 - sea, 0.001), 0, 1)
                     stops = look['land']
@@ -344,27 +533,52 @@ def sphere(px_map, radius, ambient=None, soft=False):
 
 
 def craters_on_sphere(px, seed, count, radius):
-    """Кратеры на готовой сфере: вал светлее, чаша темнее."""
+    """Кратеры на сфере: центр задаётся направлением, размер — углом.
+
+    Поэтому у лимба кратеры сжимаются, а на обратной стороне их не видно.
+    """
     rng = random.Random(seed)
     cx = cy = SIZE / 2.0
     for _ in range(count):
-        a = rng.uniform(0, 6.2832)
-        d = math.sqrt(rng.uniform(0.02, 0.88)) * radius
-        mx = int(cx + math.cos(a) * d)
-        my = int(cy + math.sin(a) * d)
-        rad = rng.uniform(3.0, max(4.0, radius * 0.11))
-        for oy in range(int(-rad), int(rad) + 1):
-            for ox in range(int(-rad), int(rad) + 1):
-                px_x, px_y = mx + ox, my + oy
-                if not (0 <= px_x < SIZE and 0 <= px_y < SIZE):
+        vv = [rng.uniform(-1, 1) for _ in range(3)]
+        ln = math.sqrt(sum(a * a for a in vv))
+        if ln < 0.2:
+            continue
+        c = [a / ln for a in vv]
+        if c[2] < 0.12:            # кратер на обратной стороне
+            continue
+        ang = rng.uniform(0.045, 0.20)     # угловой радиус, радианы
+
+        sx = cx + c[0] * radius
+        sy = cy + c[1] * radius
+        rr = ang * radius * 1.9
+        x0 = max(0, int(sx - rr))
+        x1 = min(SIZE, int(sx + rr) + 1)
+        y0 = max(0, int(sy - rr))
+        y1 = min(SIZE, int(sy + rr) + 1)
+
+        for py in range(y0, y1):
+            for px_x in range(x0, x1):
+                nx = (px_x + 0.5 - cx) / radius
+                ny = (py + 0.5 - cy) / radius
+                d2 = nx * nx + ny * ny
+                if d2 >= 1.0:
                     continue
-                dd = math.hypot(ox, oy) / rad
-                if dd > 1.0:
+                nz = math.sqrt(1.0 - d2)
+                dot = nx * c[0] + ny * c[1] + nz * c[2]
+                if dot <= 0.0:
                     continue
-                i = (px_y * SIZE + px_x) * 4
+                a = math.acos(min(1.0, dot))
+                if a > ang:
+                    continue
+                t = a / ang
+                if t > 0.78:
+                    f = 1.0 + 0.16 * (t - 0.78) / 0.22
+                else:
+                    f = 1.0 - 0.22 * (1.0 - t / 0.78)
+                i = (py * SIZE + px_x) * 4
                 if px[i + 3] == 0:
                     continue
-                f = 1.0 + (0.16 if dd > 0.76 else -0.22 * (1.0 - dd / 0.76))
                 px[i] = int(clamp(px[i] * f, 0, 255))
                 px[i + 1] = int(clamp(px[i + 1] * f, 0, 255))
                 px[i + 2] = int(clamp(px[i + 2] * f, 0, 255))
