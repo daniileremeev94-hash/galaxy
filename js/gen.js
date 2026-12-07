@@ -374,6 +374,19 @@
           key = roll < 0.5 ? 'barren' : roll < 0.72 ? 'ocean' : 'continental';
         }
 
+        const sizeMoon = Math.round(size * 100) / 100;
+
+        // атмосфера: у тел меньше Луны её не бывает
+        let atmo = 0;
+        if (sizeMoon >= 1.0) {
+          const ar = r.next();
+          if (hostType === 'gasGiant' && sizeMoon >= 1.3) {
+            atmo = ar < 0.22 ? 4 : ar < 0.65 ? 2 : 0;
+          } else {
+            atmo = ar < 0.30 ? 2 : 0;
+          }
+        }
+
         out.push({
           id: planetId * 10 + i,
           planetId: planetId,
@@ -382,7 +395,8 @@
           typeKey: key,
           typeName: MOON_META[key].name,
           color: MOON_META[key].color,
-          sizeMoon: Math.round(size * 100) / 100,
+          sizeMoon: sizeMoon,
+          atmo: atmo,
           temperature: temp
         });
       }

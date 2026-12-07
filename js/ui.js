@@ -1997,17 +1997,33 @@
 
   function moonSpritePath(m) {
     const dir = m.typeKey;
-    let n = 1 + ((m.id * 7 + 3) % 12);
+    let n = 1 + ((m.id * 7 + 3) % 24);
     const nn = n < 10 ? '0' + n : '' + n;
     return 'sprites/moons/' + dir + '/moon-' + dir + '-' + nn + '.png';
+  }
+
+  // атмосфера спутника: только у крупных (больше Луны)
+  function drawMoonAtmo(c, x, y, r, m) {
+    if (!m || !m.atmo) return;
+    const col = m.atmo === 4 ? '120,220,200' : '150,200,255';
+    const g = c.createRadialGradient(x, y, r * 0.88, x, y, r * 1.42);
+    g.addColorStop(0, 'rgba(' + col + ',0.30)');
+    g.addColorStop(0.45, 'rgba(' + col + ',0.13)');
+    g.addColorStop(1, 'rgba(' + col + ',0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(x, y, r * 1.42, 0, 6.2832);
+    c.fill();
   }
 
   function drawMoonArt(c, x, y, r, m) {
     const e = spriteEntry(moonSpritePath(m));
     if (!e.ready) {
       drawMoonBody(c, x, y, r, m);
+      drawMoonAtmo(c, x, y, r, m);
       return;
     }
+    drawMoonAtmo(c, x, y, r, m);
     const s = r * MOON_SPRITE_K;
     c.drawImage(spriteCanvas(e, 192), x - s / 2, y - s / 2, s, s);
   }
@@ -2341,6 +2357,8 @@
       '<div class="kv"><span class="muted">Тип</span><b>' + moon.typeName + '</b></div>' +
       '<div class="kv"><span class="muted">Размер</span><b>' + sizeTxt + ' × Луны</b></div>' +
       '<div class="kv"><span class="muted">Температура</span><b>' + moon.temperature + ' °C</b></div>' +
+      '<div class="kv"><span class="muted">Атмосфера</span><b class="' + (moon.atmo ? '' : 'neg') + '">' +
+        (moon.atmo === 4 ? 'Метановая' : moon.atmo === 2 ? 'Разреженная' : 'Нет') + '</b></div>' +
       '<div class="kv"><span class="muted">Планета</span><b>' + host + '</b></div>' +
       '</div>' +
       '<div class="popup-actions">' +

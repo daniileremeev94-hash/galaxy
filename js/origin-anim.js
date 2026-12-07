@@ -64,8 +64,10 @@
       // страховка: если CSS не растянул канвас, берём окно
       if (W < 120) W = window.innerWidth;
       if (H < 120) H = window.innerHeight;
-      canvas.style.width = W + 'px';
-      canvas.style.height = H + 'px';
+      if (canvas.style) {
+        canvas.style.width = W + 'px';
+        canvas.style.height = H + 'px';
+      }
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

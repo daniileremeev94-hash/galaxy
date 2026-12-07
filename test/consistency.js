@@ -100,6 +100,12 @@ function checkPlanet(p, star) {
     }
     if (m.typeKey === 'lava' && m.temperature < 200) bad(`лавовый спутник при ${m.temperature} °C у ${p.name}`);
     if (m.typeKey === 'frozen' && m.temperature > 0) bad(`мёрзлый спутник при ${m.temperature} °C у ${p.name}`);
+    // атмосфера спутника: только у тел не меньше Луны
+    assert.ok([0, 2, 4].includes(m.atmo == null ? 0 : m.atmo), 'неизвестная атмосфера спутника: ' + m.name);
+    if (m.sizeMoon < 1.0 && m.atmo) bad(`атмосфера у спутника меньше Луны: ${m.name} (${m.sizeMoon})`);
+    if (m.atmo === 4 && !(p.typeKey === 'gasGiant' && m.sizeMoon >= 1.3)) {
+      bad(`метановая атмосфера у небольшого спутника: ${m.name}`);
+    }
   }
 
   // 7. биосфера: только твёрдые миры, потолки путей, детерминизм

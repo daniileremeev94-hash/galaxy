@@ -27,6 +27,7 @@ const canvas = {
   clientHeight: 480,
   width: 0,
   height: 0,
+  style: {},
   classList: { add() {}, remove() {} },
   addEventListener() {},
   removeEventListener() {},
