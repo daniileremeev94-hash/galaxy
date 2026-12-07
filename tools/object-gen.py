@@ -23,6 +23,8 @@ LIGHT = (-0.58, -0.52, 0.62)
 LIGHT = tuple(c / math.sqrt(sum(v * v for v in LIGHT)) for c in LIGHT)
 
 TW = TH = 1024
+REV = 3             # текущая ревизия (влияет на количество суши и контраст)
+SET_MODE = False    # режим набора: 10 вариантов на тип, папки по типам
 
 
 # ---------------------------------------------------------------- базовое
@@ -144,7 +146,7 @@ GAS_LOOKS = {
                   (0.20, (168, 148, 118)), (0.30, (228, 216, 192)), (0.40, (172, 152, 122)),
                   (0.50, (232, 220, 196)), (0.60, (166, 146, 116)), (0.70, (224, 210, 184)),
                   (0.80, (154, 136, 110)), (0.90, (112, 102, 88)), (1.00, (82, 78, 72))]),
-        dict(r=190, storm=(0.48, 0.55, 0.035, 0.018, (186, 212, 242)), spots=4,
+        dict(r=190, storm=(0.48, 0.55, 0.030, 0.015, (150, 186, 222)), spots=4,
              lut=[(-1.00, (18, 40, 78)), (-0.90, (26, 56, 104)), (-0.80, (34, 72, 128)),
                   (-0.70, (44, 88, 148)), (-0.60, (36, 74, 132)), (-0.50, (48, 96, 156)),
                   (-0.40, (38, 78, 136)), (-0.30, (52, 100, 160)), (-0.20, (42, 84, 142)),
@@ -152,6 +154,14 @@ GAS_LOOKS = {
                   (0.20, (44, 86, 144)), (0.30, (52, 100, 158)), (0.40, (40, 80, 138)),
                   (0.50, (50, 96, 154)), (0.60, (38, 74, 132)), (0.70, (46, 88, 146)),
                   (0.80, (34, 68, 124)), (0.90, (24, 52, 100)), (1.00, (16, 38, 74))]),
+        dict(r=175, storm=None, spots=2,
+             lut=[(-1.00, (96, 150, 160)), (-0.90, (110, 164, 172)), (-0.80, (122, 176, 182)),
+                  (-0.70, (132, 186, 190)), (-0.60, (126, 180, 186)), (-0.50, (136, 190, 194)),
+                  (-0.40, (128, 182, 188)), (-0.30, (138, 192, 196)), (-0.20, (130, 184, 190)),
+                  (-0.10, (140, 194, 198)), (0.00, (134, 188, 192)), (0.10, (142, 196, 200)),
+                  (0.20, (130, 184, 190)), (0.30, (138, 192, 196)), (0.40, (126, 180, 186)),
+                  (0.50, (136, 190, 194)), (0.60, (124, 178, 184)), (0.70, (132, 186, 190)),
+                  (0.80, (116, 170, 178)), (0.90, (104, 158, 168)), (1.00, (92, 146, 158))]),
     ],
     'solidGiant': [
         dict(r=172, storm=None, spots=4,
@@ -264,8 +274,8 @@ def gas_map(kind, seed, v):
 PLANETS = {
     'continental': dict(tiles=('land', 'ocean'), sea=0.42, ocean='ocean',
                         cap=0.55, tint=(1.0, 1.0, 1.0), warm=0.0),
-    'ocean': dict(tiles=('ocean', 'land'), sea=0.86, ocean='ocean',
-                  cap=0.35, tint=(0.96, 1.02, 1.08), warm=0.0),
+    'ocean': dict(tiles=('land', 'ocean'), sea=0.90, ocean='ocean',
+                  cap=0.35, tint=(0.96, 1.02, 1.08), warm=0.0, lift=0.24),
     'desert': dict(tiles=('sand', 'land'), sea=0.10, ocean=None,
                    cap=0.55, tint=(1.02, 0.97, 0.90), warm=0.15),
     'frozen': dict(tiles=('ice3', 'ice2'), sea=0.30, ocean=None,
@@ -291,12 +301,12 @@ PLANET_LOOKS = {
              land=((52, 104, 70), (90, 140, 96), (140, 166, 120))),
     ],
     'ocean': [
-        dict(pal='deep', r=146, sea_pal=((4, 16, 44), (8, 44, 92), (20, 84, 132)),
-             land=((90, 130, 80), (130, 160, 100))),
-        dict(pal='teal', r=166, sea_pal=((6, 34, 78), (12, 70, 120), (32, 120, 150)),
-             land=((80, 140, 110), (120, 176, 130))),
-        dict(pal='green', r=186, sea_pal=((8, 30, 58), (14, 62, 100), (36, 108, 128)),
-             land=((110, 150, 90), (150, 180, 110))),
+        dict(pal='deep', r=146, sea_pal=((4, 16, 44), (8, 44, 92), (20, 84, 132), (40, 120, 148)),
+             land=((92, 132, 78), (128, 158, 96), (168, 176, 120))),
+        dict(pal='teal', r=166, sea_pal=((6, 34, 78), (12, 70, 120), (32, 120, 150), (58, 152, 168)),
+             land=((84, 140, 104), (120, 172, 124), (170, 186, 132))),
+        dict(pal='green', r=186, sea_pal=((8, 30, 58), (14, 62, 100), (36, 108, 128), (62, 142, 150)),
+             land=((104, 148, 84), (146, 176, 104), (188, 190, 140))),
     ],
     'desert': [
         dict(pal='pale', r=138, sea_pal=((120, 96, 70),), land=((196, 168, 124), (224, 198, 152))),
@@ -327,6 +337,7 @@ PLANET_LOOKS = {
         dict(pal='jupiter', r=170, bands=((96, 74, 58), (206, 174, 132), (240, 226, 198))),
         dict(pal='saturn', r=150, bands=((20, 46, 96), (54, 96, 160), (150, 190, 230))),
         dict(pal='neptune', r=190, bands=((90, 60, 30), (190, 140, 80), (234, 206, 166))),
+        dict(pal='uranus', r=175, bands=((120, 176, 182), (150, 200, 206), (176, 216, 220))),
     ],
     'solidGiant': [
         dict(pal='slate', r=172, bands=((52, 56, 64), (110, 116, 126), (176, 182, 192))),
@@ -353,7 +364,7 @@ def planet_map(kind, seed, v):
 
     # острова для океанических миров: немного суши, но она должна быть видна
     islands = []
-    if kind == 'ocean':
+    if kind == 'ocean' and REV <= 1:
         irng = random.Random(seed + 77)
         for i in range(6):
             iu = irng.uniform(0.38, 0.62) if i < 3 else irng.uniform(0.0, 1.0)
@@ -412,6 +423,12 @@ def planet_map(kind, seed, v):
                     l2 = (c2[0] * .299 + c2[1] * .587 + c2[2] * .114) / 255.0
                     elev = clamp(elev * 0.7 + l1 * 0.2 + l2 * 0.1, 0, 1)
 
+                    # океанический мир: растягиваем рельеф, чтобы суша была,
+                    # но её оставалось мало и она была естественной формы
+                    if cfg.get('lift'):
+                        k = 1.20 + REV * 0.18
+                        elev = clamp((elev - 0.5) * k + 0.5, 0, 1)
+
                     # острова у океанических миров: немного суши, но она должна быть видна
                     if islands:
                         for iu, iv, amp, rad in islands:
@@ -439,7 +456,9 @@ def planet_map(kind, seed, v):
                         cur = (warp1[x, y] / 255.0 - 0.5) * 0.10
                         col = (col[0] * (1 + cur), col[1] * (1 + cur), col[2] * (1 + cur * 0.8))
                 else:
-                    t = clamp((elev - sea) / max(1 - sea, 0.001), 0, 1)
+                    t = (elev - sea) / max(1 - sea, 0.001)
+                    if kind == 'ocean':
+                        t = clamp((elev - sea) / 0.08, 0, 1)
                     stops = look['land']
                     col = ramp([(i / max(1, len(stops) - 1), c) for i, c in enumerate(stops)], t)
                     # рельеф
@@ -467,7 +486,11 @@ def planet_map(kind, seed, v):
 
             # зерно и тонировка
             g = 1.0 + (gpx[x, y] / 255.0 - 0.5) * 0.16
-            col = (col[0] * cfg['tint'][0] * g, col[1] * cfg['tint'][1] * g, col[2] * cfg['tint'][2] * g)
+            # оттенок: каждый вариант чуть теплее или холоднее
+            d = ((seed % 9) - 4) * 0.012
+            col = (col[0] * cfg['tint'][0] * g * (1 + d),
+                   col[1] * cfg['tint'][1] * g,
+                   col[2] * cfg['tint'][2] * g * (1 - d))
 
             i = (y * MAP_W + x) * 3
             out[i] = int(clamp(col[0], 0, 255))
@@ -683,11 +706,17 @@ def star_sprite(cls, seed, v):
 
 # ---------------------------------------------------------------- спутники
 MOONS = {
-    'barren': dict(color=(140, 136, 130), dark=(80, 76, 72), cap=0.02, r=104, craters=26),
-    'continental': dict(color=(104, 168, 128), dark=(40, 80, 60), cap=0.12, r=110, craters=8),
-    'frozen': dict(color=(198, 224, 246), dark=(96, 140, 180), cap=0.6, r=112, craters=10),
-    'lava': dict(color=(120, 50, 30), dark=(40, 22, 18), cap=0.0, r=100, craters=14),
-    'ocean': dict(color=(84, 148, 220), dark=(30, 70, 130), cap=0.2, r=108, craters=6),
+    'barren': dict(color=(140, 136, 130), dark=(80, 76, 72), cap=0.02, r=104, craters=26, terrain='rock'),
+    'continental': dict(color=(104, 168, 128), dark=(40, 80, 60), cap=0.12, r=110, craters=8,
+                        terrain='continents', sea=0.52,
+                        water=((16, 48, 86), (30, 78, 122), (52, 108, 146)),
+                        land=((74, 118, 62), (110, 150, 82), (160, 168, 110))),
+    'frozen': dict(color=(198, 224, 246), dark=(96, 140, 180), cap=0.6, r=112, craters=10, terrain='ice'),
+    'lava': dict(color=(120, 50, 30), dark=(40, 22, 18), cap=0.0, r=100, craters=14, terrain='rock'),
+    'ocean': dict(color=(84, 148, 220), dark=(30, 70, 130), cap=0.2, r=108, craters=6,
+                  terrain='continents', sea=0.74,
+                  water=((10, 36, 72), (20, 66, 110), (40, 100, 140)),
+                  land=((80, 130, 90), (120, 164, 104), (170, 180, 120))),
 }
 
 
@@ -695,22 +724,48 @@ def moon_sprite(kind, seed, v):
     cfg = MOONS[kind]
     rng = random.Random(seed)
     size = (MAP_W, MAP_H)
-    h = fbm(rng, size, 5, (5, 3)).load()
-    fine = fbm(random.Random(seed + 9), size, 4, (32, 16)).load()
+    if cfg.get('terrain') == 'continents':
+        h = fbm(rng, size, 4, (3, 2))
+    else:
+        h = fbm(rng, size, 5, (5, 3))
+    h = h.load()
+    fine = fbm(random.Random(seed + 9), size, 4, (32, 16))
+    fine = fine.load()
 
     out = bytearray(MAP_W * MAP_H * 3)
     for x in range(MAP_W):
         for y in range(MAP_H):
             lat = abs((y / (MAP_H - 1)) - 0.5) * 2
             t = clamp(h[x, y] / 255 * 0.8 + fine[x, y] / 255 * 0.2, 0, 1)
-            c = [lerp(cfg['dark'][i], cfg['color'][i], t) for i in range(3)]
+
+            if cfg.get('terrain') == 'continents':
+                sea = cfg['sea']
+                if t < sea:
+                    depth = t / sea
+                    stops = cfg['water']
+                    col = ramp([(i / (len(stops) - 1), c) for i, c in enumerate(stops)], depth)
+                else:
+                    tt = (t - sea) / 0.12
+                    tt = clamp(tt, 0, 1)
+                    stops = cfg['land']
+                    col = ramp([(i / (len(stops) - 1), c) for i, c in enumerate(stops)], tt)
+                    # рельеф
+                    dx = (h[(x + 1) % MAP_W, y] - h[x - 1, y]) / 255.0
+                    dy = (h[x, min(MAP_H - 1, y + 1)] - h[x, max(0, y - 1)]) / 255.0
+                    k = clamp(1.0 + (dx * -1.4 + dy * -1.1) * 14.0, 0.6, 1.5)
+                    col = [c * k for c in col]
+            else:
+                col = [lerp(cfg['dark'][i], cfg['color'][i], t) for i in range(3)]
+
             if kind == 'lava' and fine[x, y] > 210:
-                c = [255, 140, 60]
+                col = [255, 140, 60]
             if cfg['cap'] > 0:
                 cap = smoothstep(0.8, 0.98, lat) * cfg['cap']
-                c = [lerp(c[i], 245, cap) for i in range(3)]
+                col = [lerp(col[i], 245, cap) for i in range(3)]
+            md = ((v % 5) - 2) * 0.03
+            col = [clamp(col[0] * (1 + md), 0, 255), clamp(col[1], 0, 255), clamp(col[2] * (1 - md), 0, 255)]
             i = (y * MAP_W + x) * 3
-            out[i], out[i + 1], out[i + 2] = int(clamp(c[0], 0, 255)), int(clamp(c[1], 0, 255)), int(clamp(c[2], 0, 255))
+            out[i], out[i + 1], out[i + 2] = int(col[0]), int(col[1]), int(col[2])
 
     px = sphere(out, cfg['r'] + v * 6, ambient=(8, 8, 10))
     return px, cfg['craters']
@@ -869,10 +924,44 @@ def save(px, folder, name, kind, sub):
     print('  ', folder + '/' + name, round(os.path.getsize(path) / 1024), 'КБ')
 
 
+def add_ring(px, R, color=(214, 198, 172), alpha=185):
+    """Кольцо Сатурна: эллипс, передняя часть поверх планеты."""
+    cx = cy = SIZE / 2.0
+    a = R * 2.15
+    b = R * 0.62
+    for y in range(SIZE):
+        for x in range(SIZE):
+            dx = x + 0.5 - cx
+            dy = y + 0.5 - cy
+            e = math.hypot(dx / a, dy / b)
+            if not (0.78 < e < 1.03):
+                continue
+            if 0.865 < e < 0.885:          # деление Кассини
+                continue
+            t = 1.0 - abs(e - 0.92) / 0.14
+            aa = clamp(t, 0, 1) * alpha / 255.0
+            if aa <= 0.01:
+                continue
+            inside = (dx * dx + dy * dy) < R * R
+            if inside and dy < 0:          # задняя часть кольца за планетой
+                continue
+            i = (y * SIZE + x) * 4
+            da = px[i + 3] / 255.0
+            oa = aa + da * (1 - aa)
+            if oa <= 0:
+                continue
+            for c in range(3):
+                px[i + c] = int(clamp((color[c] * aa + px[i + c] * da * (1 - aa)) / oa, 0, 255))
+            px[i + 3] = int(clamp(oa * 255, 0, 255))
+
+
 def main():
     import sys
+    global OUT, REV, SET_MODE
     only = None
     count = 3
+    cycles = False
+    rev = 3
     args = sys.argv[1:]
     i = 0
     while i < len(args):
@@ -882,30 +971,85 @@ def main():
         elif args[i] == '--count' and i + 1 < len(args):
             count = int(args[i + 1])
             i += 2
+        elif args[i] == '--rev' and i + 1 < len(args):
+            rev = int(args[i + 1])
+            i += 2
+        elif args[i] == '--out' and i + 1 < len(args):
+            OUT = args[i + 1]
+            i += 2
+        elif args[i] == '--cycles':
+            cycles = True
+            i += 1
+        elif args[i] == '--set':
+            SET_MODE = True
+            i += 1
         else:
             i += 1
     want = lambda c: (only is None or c in only)
 
+    REV = rev
+
+    # циклы: чем выше ревизия, тем меньше суши и сильнее контраст
+    sea_shift = (rev - 3) * 0.012
+    lift_shift = (rev - 3) * 0.012
+    for cfg in PLANETS.values():
+        if cfg.get('lift'):
+            cfg['lift'] = clamp(cfg['lift'] + lift_shift, 0.16, 0.34)
+            cfg['sea'] = clamp(cfg['sea'] + sea_shift, 0.84, 0.95)
+    for m in MOONS.values():
+        if m.get('terrain') == 'continents':
+            m['sea'] = clamp(m['sea'] + sea_shift, 0.42, 0.82)
+
     if want('planets'):
-        print('планеты x', count)
+        print('планеты', 'набор x10' if SET_MODE else '')
         for kind in PLANETS:
-            for v in range(count):
-                base_look = PLANET_LOOKS[kind][v % 3]
-                # спектр размеров: каждые три варианта — новая ступень
-                radius = base_look['r'] + (v // 3) * 4
-                seed = 4000 + sum(ord(c) for c in kind) + v * 37
-                m = planet_map(kind, seed, v % 3)
+            looks = PLANET_LOOKS[kind]
+            if SET_MODE:
+                n = 10
+            else:
+                n = (len(looks) if kind == 'gasGiant' else 1) if cycles else count
+            for v in range(n):
+                li = v % len(looks)
+                base_look = looks[li]
+                if SET_MODE:
+                    radius = base_look['r'] + (v % 5) * 5
+                    seed = 4000 + sum(ord(c) for c in kind) + (v + 1) * 97
+                else:
+                    radius = base_look['r'] + (v // len(looks)) * 4
+                    seed = 4000 + sum(ord(c) for c in kind) + v * 37
+                m = planet_map(kind, seed, li)
                 amb = (10, 12, 16) if kind in ('airless', 'metal') else (12, 18, 30)
                 px = sphere(m, radius, ambient=amb)
                 if kind == 'airless':
                     craters_on_sphere(px, seed + 5, 34, radius)
                 elif kind == 'metal':
                     craters_on_sphere(px, seed + 5, 18, radius)
-                save(px, 'planets', kind + '-' + str(v + 1),
+                if kind == 'gasGiant' and li == 1:
+                    add_ring(px, radius)
+                folder = ('planets/' + kind) if SET_MODE else 'planets'
+                name = ('%s-%02d' % (kind, v + 1)) if SET_MODE else (kind + '-' + str(v + 1))
+                save(px, folder, name,
                      kind, 'вариант %d · радиус %d · палитра %s' % (v + 1, radius, base_look['pal']))
 
-    if want('stars'):
-        print('звёзды x', count)
+    if want('moons'):
+        print('спутники', 'набор x10' if SET_MODE else '')
+        for kind in MOONS:
+            n = 10 if SET_MODE else (1 if cycles else count)
+            for v in range(n):
+                if SET_MODE:
+                    seed = 6000 + sum(ord(c) for c in kind) + (v + 1) * 83
+                else:
+                    seed = 6000 + sum(ord(c) for c in kind) + v * 29
+                px, craters = moon_sprite(kind, seed, v if SET_MODE else v % 3)
+                radius = MOONS[kind]['r'] + (v % 4) * 5
+                craters_on_sphere(px, seed + 7, craters, radius)
+                folder = ('moons/' + kind) if SET_MODE else 'moons'
+                name = ('%s-%02d' % (kind, v + 1)) if SET_MODE else (kind + '-' + str(v + 1))
+                save(px, folder, name, kind,
+                     'вариант %d · радиус %d · кратеров %d' % (v + 1, radius, craters))
+
+    if want('stars') and not cycles:
+        print('звёзды')
         for cls in STARS:
             for v in range(count):
                 seed = 5000 + sum(ord(c) for c in cls) + v * 53
@@ -913,27 +1057,16 @@ def main():
                 save(px, 'stars', cls + '-' + str(v + 1), cls,
                      'вариант %d · радиус %d' % (v + 1, STARS[cls]['r'] + (v % 3) * 10))
 
-    if want('moons'):
-        print('спутники x', count)
-        for kind in MOONS:
-            for v in range(count):
-                seed = 6000 + sum(ord(c) for c in kind) + v * 29
-                px, craters = moon_sprite(kind, seed, v % 3)
-                radius = MOONS[kind]['r'] + (v % 3) * 6
-                craters_on_sphere(px, seed + 7, craters, radius)
-                save(px, 'moons', kind + '-' + str(v + 1), kind,
-                     'вариант %d · кратеров %d' % (v + 1, craters))
-
-    if want('meteorites'):
-        print('метеориты x', count)
+    if want('meteorites') and not cycles:
+        print('метеориты')
         for size_kind in ('large', 'small'):
             for v in range(count):
                 seed = 7000 + len(size_kind) * 10 + v * 61
                 px = meteor_sprite(size_kind, seed, v % 3)
                 save(px, 'meteorites', size_kind + '-' + str(v + 1), size_kind, 'вариант %d' % (v + 1))
 
-    if want('blackholes'):
-        print('чёрные дыры x', count)
+    if want('blackholes') and not cycles:
+        print('чёрные дыры')
         for v in range(count):
             px = blackhole_sprite(8000 + v * 71, v % 3)
             save(px, 'blackholes', 'blackhole-' + str(v + 1), 'чёрная дыра', 'вариант %d' % (v + 1))
