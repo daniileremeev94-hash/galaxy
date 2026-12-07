@@ -874,3 +874,17 @@ td.bad { color: var(--bad); }
 @media (max-width: 520px) {
   .chip[data-key="steel"] { display: none; }
 }
+
+/* ---------- Хроника зарождения жизни ---------- */
+.origin-anim {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 70;
+  background: #04060c;
+  cursor: pointer;
+  transition: opacity .4s;
+}
+.origin-anim.hidden { display: none; }
+.origin-anim.origin-fade { opacity: 0; }

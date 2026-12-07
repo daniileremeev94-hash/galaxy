@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const D = require('../js/data.js');
 const GEN = require('../js/gen.js');
 const ART = require('../js/planet-art.js');
+const BIO = require('../js/biosphere.js');
 
 const SEED = process.argv[2] || 'consistency';
 const STARS = Number(process.argv[3] || 1500);
@@ -15,8 +16,8 @@ const g = GEN.generate(SEED);
 
 const problems = [];
 const stats = {
-  planets: 0, dwarfs: 0, moons: 0, stars: 0,
-  byType: new Map(), byArt: new Map(), byAtmo: new Map(), tempBuckets: new Map()
+  planets: 0, dwarfs: 0, moons: 0, stars: 0, withLife: 0,
+  byType: new Map(), byArt: new Map(), byAtmo: new Map(), tempBuckets: new Map(), byBio: new Map()
 };
 
 function bucket(t) {
@@ -100,6 +101,23 @@ function checkPlanet(p, star) {
     if (m.typeKey === 'lava' && m.temperature < 200) bad(`лавовый спутник при ${m.temperature} °C у ${p.name}`);
     if (m.typeKey === 'frozen' && m.temperature > 0) bad(`мёрзлый спутник при ${m.temperature} °C у ${p.name}`);
   }
+
+  // 7. биосфера: только твёрдые миры, потолки путей, детерминизм
+  const bio = BIO.forPlanet(p, SEED);
+  bump(stats.byBio, bio.alive ? bio.originName : 'нет жизни');
+  if (bio.alive) stats.withLife++;
+  if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant') {
+    if (bio.alive) bad(`жизнь на гиганте: ${p.name}`);
+  } else {
+    if (bio.stage > 5) bad(`случайная планета выше 5 уровня: ${p.name} ${bio.stage}`);
+    if (bio.origin === 'virus' && bio.stage > 2) bad(`вирусная жизнь выше 2: ${p.name}`);
+    if ((bio.origin === 'ice' || bio.origin === 'thaw') && p.temperature > -20) {
+      bad(`подлёдная жизнь при ${p.temperature} °C: ${p.name}`);
+    }
+    if (bio.origin === 'wreck') bad(`крушение корабля как зарождение на случайной планете: ${p.name}`);
+    const again = BIO.forPlanet(p, SEED);
+    if (JSON.stringify(again) !== JSON.stringify(bio)) bad(`биосфера недетерминирована: ${p.name}`);
+  }
 }
 
 // --- звёзды ---
@@ -137,6 +155,11 @@ console.log('\nтемпературы:');
   console.log(`  ${k.padEnd(10)} ${String(n).padStart(6)}  ${pct(n)}`);
 });
 
+console.log('\nбиосфера:');
+console.log(`  с жизнью: ${stats.withLife} из ${stats.planets} (${pct(stats.withLife)})`);
+[...stats.byBio.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+  .forEach(([k, n]) => console.log(`  ${String(k).padEnd(26)} ${String(n).padStart(6)}  ${pct(n)}`));
+
 console.log(`\nпротиворечий: ${problems.length}`);
 problems.slice(0, 25).forEach(t => console.log('  • ' + t));
 if (problems.length > 25) console.log(`  … ещё ${problems.length - 25}`);
@@ -145,7 +168,7 @@ if (process.env.CONS_JSON) {
   require('fs').writeFileSync(process.env.CONS_JSON, JSON.stringify({ problems, stats: {
     planets: stats.planets, dwarfs: stats.dwarfs, moons: stats.moons, stars: stats.stars,
     byType: [...stats.byType], byArt: [...stats.byArt], byAtmo: [...stats.byAtmo],
-    tempBuckets: [...stats.tempBuckets]
+    tempBuckets: [...stats.tempBuckets], byBio: [...stats.byBio], withLife: stats.withLife
   } }, null, 1));
 }
 assert.equal(problems.length, 0, 'найдены противоречия между параметрами и картинкой');

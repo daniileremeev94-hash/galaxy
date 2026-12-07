@@ -10,6 +10,7 @@
   const D = (typeof module === 'object' && module.exports) ? require('./data.js') : root.DATA;
   const GEN = (typeof module === 'object' && module.exports) ? require('./gen.js') : root.GEN;
   const TRAVEL = (typeof module === 'object' && module.exports) ? require('./travel.js') : root.TRAVEL;
+  const BIO = (typeof module === 'object' && module.exports) ? require('./biosphere.js') : root.BIOSPHERE;
   const CFG = D.CONFIG;
 
   const BOT_A = [
@@ -630,7 +631,9 @@
     const hasPort = playerColonies(state).some(c => (c.buildings.spaceport || 0) > 0);
     if (!hasPort) return { ok: false, why: 'Нужен космопорт' };
     const cf = colonizeFactor(state, planet);
-    const cost = { money: Math.round(600 / cf), steel: Math.round(120 / cf), food: Math.round(200 / cf) };
+    // мир с биосферой дешевле: есть вода, органика и кислород; стерильный — дороже
+    const lifeK = BIO ? BIO.colonyFactor(BIO.forPlanet(planet, state.seed)) : 1;
+    const cost = { money: Math.round(600 * lifeK / cf), steel: Math.round(120 * lifeK / cf), food: Math.round(200 * lifeK / cf) };
     for (const k in cost) if ((state.player.res[k] || 0) < cost[k]) {
       return { ok: false, why: 'Не хватает: ' + D.RES_BY_KEY[k].name + ' (' + cost[k] + ')' };
     }

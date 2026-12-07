@@ -5,6 +5,8 @@
   'use strict';
 
   const D = window.DATA, GEN = window.GEN, GM = window.GAME;
+  const BIO = window.BIOSPHERE;
+  const ORIGIN = window.ORIGIN_ANIM;
   const CFG = D.CONFIG;
   const S = 6;
   const SQRT3 = Math.sqrt(3);
@@ -2397,13 +2399,21 @@
       '<div class="kv"><span class="muted">Орбита</span><b>' + p.distance.toFixed(2) + ' а.е.</b></div>' +
       '<div class="kv"><span class="muted">Пригодность</span><b class="' + (habOk ? '' : 'neg') + '">' +
         (habOk ? Math.round(p.hab * 100) + '%' : '0%') + '</b></div>' +
-      (habOk ? '' : '<div class="kv"><span class="muted">Жизнь</span><b class="neg">' + habWhy + '</b></div>') +
+      (habOk ? '' : '<div class="kv"><span class="muted">Почему непригодна</span><b class="neg">' + habWhy + '</b></div>') +
       '<div class="kv"><span class="muted">Атмосфера</span><b class="' + (atmo.ok ? '' : 'neg') + '">' + atmo.name + '</b></div>' +
       '<div class="small muted" style="margin:2px 0 8px">Состав: ' + atmo.mix + '</div>' +
+      '<div class="kv"><span class="muted">Биосфера</span><b>' + bioLine(p) + '</b></div>' +
       '<div class="kv"><span class="muted">Статус</span><b>' + status + '</b></div>' +
       '</div>' +
       '<h3>Действия</h3>' + actions + hint;
     openModal(html);
+  }
+
+  // строка биосферы для карточки планеты
+  function bioLine(p) {
+    if (!BIO || !p || !state) return '—';
+    if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant') return 'жизни нет · гигант';
+    return BIO.describe(BIO.forPlanet(p, state.seed));
   }
 
   function planetStatusTag(pid) {
@@ -2476,8 +2486,9 @@
       '<div class="kv"><span class="muted">Масса</span><b>' + fmt(p.mass) + ' т</b></div>' +
       '<div class="kv"><span class="muted">Пригодность</span><b class="' + (habOk ? '' : 'neg') + '">' +
         (habOk ? Math.round(p.hab * 100) + '%' : '0%') + '</b></div>' +
-      (habOk ? '' : '<div class="kv"><span class="muted">Жизнь</span><b class="neg">' + habWhy + '</b></div>') +
+      (habOk ? '' : '<div class="kv"><span class="muted">Почему непригодна</span><b class="neg">' + habWhy + '</b></div>') +
       '<div class="kv"><span class="muted">Атмосфера</span><b class="' + (atmo.ok ? '' : 'neg') + '">' + atmo.name + '</b></div>' +
+      '<div class="kv"><span class="muted">Биосфера</span><b>' + bioLine(p) + '</b></div>' +
       '<div class="kv"><span class="muted">Спутники</span><b>' + ((p.moons || []).length || '—') + '</b></div>' +
       '<div class="kv"><span class="muted">Статус</span><b>' + planetStatusTag(pid) + '</b></div>' +
       '</div>' +
@@ -3615,6 +3626,21 @@
     if (!quick || !planet) return;
     const q = quick;
     const token = q.token = (q.token || 0) + 1;
+    $('worldStart').classList.add('hidden');
+
+    // сначала хроника зарождения жизни, потом высадка
+    const bio = BIO ? BIO.forHome(planet, q.state.seed) : null;
+    const anim = $('originAnim');
+    if (anim && ORIGIN && bio) {
+      ORIGIN.play(anim, planet, bio, () => {
+        if (token === q.token) runSettle(q, planet, token);
+      });
+    } else {
+      runSettle(q, planet, token);
+    }
+  }
+
+  function runSettle(q, planet, token) {
     const c = planetColors(planet);
     const st = q.state.galaxy.getStar(planet.starIdx);
 
@@ -3625,7 +3651,6 @@
     $('settleStep').textContent = 'Сканирование поверхности…';
     $('settleBar').style.width = '6%';
 
-    $('worldStart').classList.add('hidden');
     $('settle').classList.remove('hidden');
 
     const stages = [
