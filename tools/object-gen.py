@@ -125,66 +125,52 @@ def sample(buf, u, v):
             (buf[i01 + c] * (1 - fx) + buf[i11 + c] * fx) * fy for c in range(3)]
 
 
-# ---------- газовые гиганты: полосы, вихри, полярная дымка ----------
+# ---------- газовые гиганты: редкие полосы, кольца, атмосфера ----------
+def make_lut(dark, light, bands):
+    """Палитра по широте: bands — сколько тёмных полос (0 — почти ровный)."""
+    if bands <= 0:
+        pole = tuple(int(v * 0.80) for v in light)
+        return [(-1.0, pole), (-0.55, light), (0.0, light), (0.55, light), (1.0, pole)]
+    stops = []
+    steps = bands * 2
+    for i in range(steps + 1):
+        t = -1.0 + 2.0 * i / steps
+        stops.append((t, dark if i % 2 else light))
+    pole = tuple(int(v * 0.52) for v in light)
+    stops[0] = (-1.0, pole)
+    stops[-1] = (1.0, pole)
+    return stops
+
+
 GAS_LOOKS = {
     'gasGiant': [
-        dict(r=170, storm=(0.50, 0.62, 0.10, 0.040, (198, 104, 64)), spots=6,
-             lut=[(-1.00, (64, 62, 62)), (-0.92, (92, 84, 78)), (-0.84, (124, 110, 98)),
-                  (-0.76, (160, 136, 112)), (-0.68, (204, 176, 142)), (-0.60, (232, 208, 172)),
-                  (-0.52, (198, 158, 116)), (-0.44, (238, 216, 180)), (-0.36, (206, 162, 116)),
-                  (-0.28, (240, 220, 188)), (-0.20, (214, 168, 118)), (-0.12, (244, 226, 196)),
-                  (-0.04, (222, 180, 132)), (0.04, (240, 218, 184)), (0.12, (204, 158, 112)),
-                  (0.20, (236, 212, 176)), (0.28, (192, 146, 104)), (0.36, (228, 202, 168)),
-                  (0.46, (186, 140, 102)), (0.56, (216, 190, 158)), (0.66, (168, 130, 100)),
-                  (0.76, (196, 170, 142)), (0.84, (146, 124, 106)), (0.92, (104, 94, 88)),
-                  (1.00, (72, 70, 70))]),
-        dict(r=150, storm=None, spots=5,
-             lut=[(-1.00, (88, 84, 76)), (-0.90, (132, 122, 108)), (-0.80, (180, 164, 140)),
-                  (-0.70, (226, 212, 188)), (-0.60, (172, 152, 122)), (-0.50, (232, 220, 196)),
-                  (-0.40, (166, 146, 116)), (-0.30, (228, 216, 192)), (-0.20, (170, 150, 120)),
-                  (-0.10, (234, 222, 198)), (0.00, (178, 158, 128)), (0.10, (232, 220, 196)),
-                  (0.20, (168, 148, 118)), (0.30, (228, 216, 192)), (0.40, (172, 152, 122)),
-                  (0.50, (232, 220, 196)), (0.60, (166, 146, 116)), (0.70, (224, 210, 184)),
-                  (0.80, (154, 136, 110)), (0.90, (112, 102, 88)), (1.00, (82, 78, 72))]),
-        dict(r=190, storm=(0.48, 0.55, 0.030, 0.015, (150, 186, 222)), spots=4,
-             lut=[(-1.00, (18, 40, 78)), (-0.90, (26, 56, 104)), (-0.80, (34, 72, 128)),
-                  (-0.70, (44, 88, 148)), (-0.60, (36, 74, 132)), (-0.50, (48, 96, 156)),
-                  (-0.40, (38, 78, 136)), (-0.30, (52, 100, 160)), (-0.20, (42, 84, 142)),
-                  (-0.10, (54, 104, 164)), (0.00, (46, 90, 148)), (0.10, (56, 106, 166)),
-                  (0.20, (44, 86, 144)), (0.30, (52, 100, 158)), (0.40, (40, 80, 138)),
-                  (0.50, (50, 96, 154)), (0.60, (38, 74, 132)), (0.70, (46, 88, 146)),
-                  (0.80, (34, 68, 124)), (0.90, (24, 52, 100)), (1.00, (16, 38, 74))]),
-        dict(r=175, storm=None, spots=2,
-             lut=[(-1.00, (96, 150, 160)), (-0.90, (110, 164, 172)), (-0.80, (122, 176, 182)),
-                  (-0.70, (132, 186, 190)), (-0.60, (126, 180, 186)), (-0.50, (136, 190, 194)),
-                  (-0.40, (128, 182, 188)), (-0.30, (138, 192, 196)), (-0.20, (130, 184, 190)),
-                  (-0.10, (140, 194, 198)), (0.00, (134, 188, 192)), (0.10, (142, 196, 200)),
-                  (0.20, (130, 184, 190)), (0.30, (138, 192, 196)), (0.40, (126, 180, 186)),
-                  (0.50, (136, 190, 194)), (0.60, (124, 178, 184)), (0.70, (132, 186, 190)),
-                  (0.80, (116, 170, 178)), (0.90, (104, 158, 168)), (1.00, (92, 146, 158))]),
+        dict(r=170, pal='jupiter', bands=4, dark=(186, 138, 96), light=(236, 214, 182),
+             atmo=(255, 214, 168), ring=None),
+        dict(r=120, pal='saturn', bands=3, dark=(196, 172, 136), light=(236, 224, 200),
+             atmo=(255, 234, 196), ring=((222, 206, 176), 118)),
+        dict(r=150, pal='neptune', bands=2, dark=(20, 52, 104), light=(66, 122, 182),
+             atmo=(140, 184, 255), ring=None),
+        dict(r=175, pal='uranus', bands=0, dark=(120, 176, 182), light=(158, 206, 210),
+             atmo=(176, 222, 226), ring=((196, 224, 230), 84)),
+        dict(r=160, pal='hot', bands=2, dark=(196, 108, 58), light=(242, 190, 132),
+             atmo=(255, 156, 92), ring=None),
+        dict(r=168, pal='ice', bands=1, dark=(150, 172, 214), light=(198, 210, 238),
+             atmo=(186, 198, 255), ring=((206, 214, 244), 76)),
     ],
     'solidGiant': [
-        dict(r=172, storm=None, spots=4,
-             lut=[(-1.00, (58, 60, 66)), (-0.88, (84, 88, 96)), (-0.76, (114, 118, 128)),
-                  (-0.64, (140, 144, 154)), (-0.52, (122, 126, 136)), (-0.40, (150, 154, 164)),
-                  (-0.28, (128, 132, 142)), (-0.16, (156, 160, 170)), (-0.04, (134, 138, 148)),
-                  (0.08, (152, 156, 166)), (0.20, (126, 130, 140)), (0.32, (148, 152, 162)),
-                  (0.44, (120, 124, 134)), (0.56, (142, 146, 156)), (0.68, (112, 116, 126)),
-                  (0.80, (92, 96, 104)), (1.00, (60, 62, 68))]),
-        dict(r=152, storm=None, spots=4,
-             lut=[(-1.00, (62, 52, 66)), (-0.86, (88, 74, 94)), (-0.72, (118, 100, 126)),
-                  (-0.58, (140, 120, 148)), (-0.44, (124, 106, 134)), (-0.30, (150, 130, 158)),
-                  (-0.16, (128, 110, 138)), (-0.02, (154, 134, 162)), (0.12, (126, 108, 136)),
-                  (0.26, (148, 128, 156)), (0.40, (120, 102, 130)), (0.54, (142, 122, 150)),
-                  (0.68, (112, 94, 122)), (0.82, (88, 74, 96)), (1.00, (60, 50, 64))]),
-        dict(r=192, storm=None, spots=4,
-             lut=[(-1.00, (70, 58, 44)), (-0.86, (100, 82, 60)), (-0.72, (134, 112, 82)),
-                  (-0.58, (160, 136, 100)), (-0.44, (142, 118, 86)), (-0.30, (170, 146, 108)),
-                  (-0.16, (146, 122, 90)), (-0.02, (176, 152, 114)), (0.12, (144, 120, 88)),
-                  (0.26, (168, 144, 106)), (0.40, (138, 114, 84)), (0.54, (162, 138, 102)),
-                  (0.68, (128, 106, 78)), (0.82, (100, 82, 60)), (1.00, (68, 56, 42))]),
+        dict(r=172, pal='slate', bands=0, dark=(96, 100, 108), light=(146, 150, 158),
+             atmo=(176, 184, 200), ring=None),
+        dict(r=152, pal='mauve', bands=0, dark=(112, 92, 118), light=(158, 138, 164),
+             atmo=(206, 176, 222), ring=((208, 190, 220), 70)),
+        dict(r=192, pal='sand', bands=2, dark=(142, 118, 86), light=(196, 172, 134),
+             atmo=(232, 204, 164), ring=None),
+        dict(r=164, pal='steel', bands=1, dark=(104, 110, 122), light=(160, 168, 180),
+             atmo=(188, 198, 212), ring=((196, 204, 216), 78)),
     ],
 }
+for _kind, _looks in GAS_LOOKS.items():
+    for _l in _looks:
+        _l['lut'] = make_lut(_l['dark'], _l['light'], _l['bands'])
 
 
 def interp_lut(lut, t):
@@ -200,24 +186,15 @@ def interp_lut(lut, t):
 
 
 def gas_map(kind, seed, v):
-    look = GAS_LOOKS[kind][min(v, len(GAS_LOOKS[kind]) - 1)]
+    look = GAS_LOOKS[kind][v % len(GAS_LOOKS[kind])]
     rng = random.Random(seed)
     size = (MAP_W, MAP_H)
 
-    warp = fbm(rng, size, 4, (5, 3)).load()
+    warp = fbm(rng, size, 4, (4, 2)).load()
     streak = ridged(random.Random(seed + 11), size, 4, (48, 6)).load()
     fine = fbm(random.Random(seed + 21), size, 4, (64, 32)).load()
     swirl = fbm(random.Random(seed + 31), size, 3, (10, 6)).load()
-
-    eddies = []
-    for i in range(look['spots']):
-        eddies.append((
-            rng.uniform(0.05, 0.95),
-            rng.uniform(0.18, 0.82),
-            rng.uniform(0.02, 0.05),
-            rng.uniform(0.008, 0.020),
-            rng.choice([(232, 206, 172), (198, 158, 116), (176, 128, 92), (214, 190, 160)])
-        ))
+    flat = look['bands'] <= 0
 
     out = bytearray(MAP_W * MAP_H * 3)
     for x in range(MAP_W):
@@ -226,50 +203,29 @@ def gas_map(kind, seed, v):
             vv = y / (MAP_H - 1)
             lat = (vv - 0.5) * 2.0
 
-            w = (warp[x, y] / 255.0 - 0.5) * 0.12
+            w = (warp[x, y] / 255.0 - 0.5) * (0.10 if not flat else 0.03)
             lm = clamp(lat + w, -1, 1)
             col = interp_lut(look['lut'], lm)
 
-            # вытянутые волокна вдоль широт
-            col = [c * (1.0 + (streak[x, y] / 255.0 - 0.5) * 0.10) for c in col]
+            # вытянутые волокна вдоль широт (слабее на ровных планетах)
+            amp = 0.10 if not flat else 0.03
+            col = [c * (1.0 + (streak[x, y] / 255.0 - 0.5) * amp) for c in col]
 
-            # завихрения
-            sw = (swirl[x, y] / 255.0 - 0.5) * 0.18
+            sw = (swirl[x, y] / 255.0 - 0.5) * (0.14 if not flat else 0.05)
             col = [c * (1.0 + sw) for c in col]
-
-            # маленькие вихри
-            for eu, ev, er, et, ec in eddies:
-                du = (u - eu) * 2.6
-                dv = (vv - ev) * (1.0 / max(et, 0.004)) * 0.06
-                d = math.hypot(du, dv)
-                if d < er * 3.0:
-                    k = max(0.0, 1.0 - d / (er * 3.0)) ** 2
-                    col = [lerp(col[i2], ec[i2], k * 0.55) for i2 in range(3)]
-
-            # большой шторм
-            if look['storm']:
-                su, sv, sr, st, sc = look['storm']
-                du = (u - su)
-                du = (du + 0.5) % 1.0 - 0.5
-                dv = (vv - sv)
-                d = math.hypot(du / sr, dv / st)
-                if d < 1.35:
-                    k = smoothstep(1.35, 0.55, d) * (0.82 + 0.30 * (swirl[x, y] / 255.0))
-                    col = [lerp(col[i2], sc[i2], k) for i2 in range(3)]
-                    rim = smoothstep(1.30, 1.05, d) * smoothstep(0.85, 1.05, d)
-                    col = [lerp(col[i2], 236, rim * 0.30) for i2 in range(3)]
 
             # полярная дымка
             haze = smoothstep(0.72, 0.99, abs(lat))
             if haze > 0.01:
-                col = [lerp(col[i2], (70, 72, 80)[i2], haze * 0.55) for i2 in range(3)]
+                col = [lerp(col[i2], (74, 76, 84)[i2], haze * 0.5) for i2 in range(3)]
 
-            g = 1.0 + (fine[x, y] / 255.0 - 0.5) * 0.07
+            g = 1.0 + (fine[x, y] / 255.0 - 0.5) * 0.06
             i = (y * MAP_W + x) * 3
             out[i] = int(clamp(col[0] * g, 0, 255))
             out[i + 1] = int(clamp(col[1] * g, 0, 255))
             out[i + 2] = int(clamp(col[2] * g, 0, 255))
     return out
+
 
 PLANETS = {
     'continental': dict(tiles=('land', 'ocean'), sea=0.42, ocean='ocean',
@@ -290,7 +246,6 @@ PLANETS = {
     'solidGiant': dict(tiles=None, sea=0.0, ocean=None, cap=0.0, tint=(0.95, 0.97, 1.05), warm=0.0),
 }
 
-# цветовой спектр: каждый вариант — своя палитра и размер
 PLANET_LOOKS = {
     'continental': [
         dict(pal='cool', r=142, sea_pal=((6, 30, 66), (14, 70, 120), (30, 110, 150)),
@@ -315,13 +270,19 @@ PLANET_LOOKS = {
     ],
     'frozen': [
         dict(pal='pale', r=140, sea_pal=((70, 120, 150),), land=((196, 224, 240), (240, 250, 255))),
-        dict(pal='blue', r=162, sea_pal=((40, 90, 130),), land=((150, 196, 226), (226, 240, 250))),
-        dict(pal='violet', r=184, sea_pal=((80, 96, 140),), land=((186, 200, 230), (238, 242, 252))),
+        dict(pal='blue', r=158, sea_pal=((40, 90, 130),), land=((150, 196, 226), (226, 240, 250))),
+        dict(pal='violet', r=176, sea_pal=((80, 96, 140),), land=((186, 200, 230), (238, 242, 252))),
+        dict(pal='lavender', r=148, sea_pal=((88, 104, 150),), land=((200, 206, 240), (244, 240, 252))),
+        dict(pal='steel', r=166, sea_pal=((56, 92, 124),), land=((170, 206, 232), (232, 246, 252))),
+        dict(pal='violet-blue', r=184, sea_pal=((64, 84, 138),), land=((176, 188, 226), (236, 234, 252))),
     ],
     'lava': [
-        dict(pal='dark', r=140, sea_pal=((30, 14, 12),), land=((58, 28, 22), (120, 60, 34))),
-        dict(pal='red', r=162, sea_pal=((40, 16, 12),), land=((80, 30, 20), (190, 70, 30))),
-        dict(pal='orange', r=184, sea_pal=((36, 18, 10),), land=((96, 40, 18), (230, 120, 40))),
+        dict(pal='basalt', r=140, sea_pal=((30, 14, 12),), land=((58, 28, 22), (120, 60, 34))),
+        dict(pal='rust', r=160, sea_pal=((40, 16, 12),), land=((86, 34, 22), (186, 74, 32))),
+        dict(pal='orange', r=180, sea_pal=((36, 18, 10),), land=((102, 42, 18), (232, 122, 42))),
+        dict(pal='brown', r=150, sea_pal=((34, 20, 12),), land=((86, 48, 26), (166, 96, 44))),
+        dict(pal='copper', r=170, sea_pal=((38, 18, 10),), land=((112, 54, 22), (214, 118, 52))),
+        dict(pal='ash', r=190, sea_pal=((26, 22, 20),), land=((72, 56, 48), (156, 108, 76))),
     ],
     'metal': [
         dict(pal='steel', r=140, sea_pal=((70, 72, 78),), land=((120, 122, 128), (170, 172, 178))),
@@ -334,15 +295,18 @@ PLANET_LOOKS = {
         dict(pal='bluegrey', r=176, sea_pal=((72, 76, 84),), land=((104, 112, 122), (168, 176, 186))),
     ],
     'gasGiant': [
-        dict(pal='jupiter', r=170, bands=((96, 74, 58), (206, 174, 132), (240, 226, 198))),
-        dict(pal='saturn', r=150, bands=((20, 46, 96), (54, 96, 160), (150, 190, 230))),
-        dict(pal='neptune', r=190, bands=((90, 60, 30), (190, 140, 80), (234, 206, 166))),
-        dict(pal='uranus', r=175, bands=((120, 176, 182), (150, 200, 206), (176, 216, 220))),
+        dict(pal='jupiter', r=170, bands=((186, 138, 96), (236, 214, 182))),
+        dict(pal='saturn', r=120, bands=((196, 172, 136), (236, 224, 200))),
+        dict(pal='neptune', r=150, bands=((30, 66, 122), (52, 100, 156))),
+        dict(pal='uranus', r=175, bands=((120, 176, 182), (158, 206, 210))),
+        dict(pal='hot', r=160, bands=((196, 108, 58), (242, 190, 132))),
+        dict(pal='ice', r=168, bands=((150, 172, 214), (198, 210, 238))),
     ],
     'solidGiant': [
-        dict(pal='slate', r=172, bands=((52, 56, 64), (110, 116, 126), (176, 182, 192))),
-        dict(pal='mauve', r=152, bands=((70, 54, 72), (130, 104, 130), (196, 176, 198))),
-        dict(pal='sand', r=192, bands=((84, 70, 50), (150, 128, 94), (214, 198, 164))),
+        dict(pal='slate', r=172, bands=((96, 100, 108), (146, 150, 158))),
+        dict(pal='mauve', r=152, bands=((112, 92, 118), (158, 138, 164))),
+        dict(pal='sand', r=192, bands=((142, 118, 86), (196, 172, 134))),
+        dict(pal='steel', r=164, bands=((104, 110, 122), (160, 168, 180))),
     ],
 }
 
@@ -924,26 +888,31 @@ def save(px, folder, name, kind, sub):
     print('  ', folder + '/' + name, round(os.path.getsize(path) / 1024), 'КБ')
 
 
-def add_ring(px, R, color=(214, 198, 172), alpha=185):
-    """Кольцо Сатурна: эллипс, передняя часть поверх планеты."""
+def add_ring(px, R, color=(214, 198, 172), alpha=120, tilt_deg=25.0):
+    """Кольцо под углом 25°, полупрозрачное, целиком в кадре."""
     cx = cy = SIZE / 2.0
-    a = R * 2.15
-    b = R * 0.62
+    a = min(R * 1.55, 248.0)
+    b = a * 0.42
+    t = math.radians(tilt_deg)
+    ca, sa = math.cos(t), math.sin(t)
+
     for y in range(SIZE):
         for x in range(SIZE):
             dx = x + 0.5 - cx
             dy = y + 0.5 - cy
-            e = math.hypot(dx / a, dy / b)
-            if not (0.78 < e < 1.03):
+            rx = dx * ca + dy * sa
+            ry = -dx * sa + dy * ca
+            e = math.hypot(rx / a, ry / b)
+            if not (0.80 < e < 1.005):
                 continue
-            if 0.865 < e < 0.885:          # деление Кассини
+            if 0.885 < e < 0.905:            # деление
                 continue
-            t = 1.0 - abs(e - 0.92) / 0.14
-            aa = clamp(t, 0, 1) * alpha / 255.0
+            tt = 1.0 - abs(e - 0.93) / 0.10
+            aa = clamp(tt, 0, 1) * alpha / 255.0
             if aa <= 0.01:
                 continue
-            inside = (dx * dx + dy * dy) < R * R
-            if inside and dy < 0:          # задняя часть кольца за планетой
+            # задняя половина кольца уходит за планету
+            if dy < 0 and (dx * dx + dy * dy) < R * R:
                 continue
             i = (y * SIZE + x) * 4
             da = px[i + 3] / 255.0
@@ -953,6 +922,36 @@ def add_ring(px, R, color=(214, 198, 172), alpha=185):
             for c in range(3):
                 px[i + c] = int(clamp((color[c] * aa + px[i + c] * da * (1 - aa)) / oa, 0, 255))
             px[i + 3] = int(clamp(oa * 255, 0, 255))
+
+
+def add_atmosphere(px, R, color, strength=1.0):
+    """Выраженная атмосфера: свечение снаружи и подсветка лимба изнутри."""
+    cx = cy = SIZE / 2.0
+    outer = R * 1.30
+    for y in range(SIZE):
+        for x in range(SIZE):
+            dx = x + 0.5 - cx
+            dy = y + 0.5 - cy
+            d = math.hypot(dx, dy)
+            if d > outer:
+                continue
+            i = (y * SIZE + x) * 4
+            if d > R:
+                t = 1.0 - (d - R) / (outer - R)
+                a = clamp(pow(t, 2.2) * 0.30 * strength, 0, 1)
+                if a <= 0.004:
+                    continue
+                da = px[i + 3] / 255.0
+                oa = a + da * (1 - a)
+                for c in range(3):
+                    px[i + c] = int(clamp((color[c] * a + px[i + c] * da * (1 - a)) / oa, 0, 255))
+                px[i + 3] = int(clamp(oa * 255, 0, 255))
+            else:
+                # светящийся лимб
+                k = smoothstep(0.82, 1.0, d / R) * 0.16 * strength
+                if k > 0.01 and px[i + 3] > 0:
+                    for c in range(3):
+                        px[i + c] = int(clamp(lerp(px[i + c], color[c], k), 0, 255))
 
 
 def main():
@@ -1011,6 +1010,7 @@ def main():
             for v in range(n):
                 li = v % len(looks)
                 base_look = looks[li]
+                glook = GAS_LOOKS[kind][li] if kind in GAS_LOOKS else None
                 if SET_MODE:
                     radius = base_look['r'] + (v % 5) * 5
                     seed = 4000 + sum(ord(c) for c in kind) + (v + 1) * 97
@@ -1024,8 +1024,12 @@ def main():
                     craters_on_sphere(px, seed + 5, 34, radius)
                 elif kind == 'metal':
                     craters_on_sphere(px, seed + 5, 18, radius)
-                if kind == 'gasGiant' and li == 1:
-                    add_ring(px, radius)
+                if glook:
+                    if glook.get('ring'):
+                        rc, ra = glook['ring']
+                        add_ring(px, radius, rc, ra)
+                    if glook.get('atmo'):
+                        add_atmosphere(px, radius, glook['atmo'], 1.0)
                 folder = ('planets/' + kind) if SET_MODE else 'planets'
                 name = ('%s-%02d' % (kind, v + 1)) if SET_MODE else (kind + '-' + str(v + 1))
                 save(px, folder, name,
