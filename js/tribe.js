@@ -10,7 +10,7 @@
   'use strict';
 
   const CFG = {
-    VERSION: 2,
+    VERSION: 3,
     DAY_HOURS: 24,
     SEASON_HOURS: 24,
     MAX_POP: 120,
@@ -63,6 +63,7 @@
     { key: 'master',   name: 'Мастер',         icon: '🛠', fixed: 1 },
     { key: 'explore',  name: 'Разведка',       icon: '🔭', fixed: Infinity },
     { key: 'research', name: 'Исследования',   icon: '📖', fixed: Infinity },
+    { key: 'mine',     name: 'Шахта',          icon: '⛏', fixed: 4, building: 'mine' },
     { key: 'smelter',  name: 'Плавка',         icon: '🔥', fixed: 1, building: 'smelter' }
   ];
 
@@ -72,6 +73,7 @@
     workshop:  { key: 'workshop',  name: 'Мастерская', icon: '🛠', cost: { wood: 20, stone: 10 }, base: 10, max: 1 },
     well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1 },
     warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4 },
+    mine:      { key: 'mine',      name: 'Шахта',     icon: '⛏', cost: { wood: 25, stone: 25 }, base: 8,  max: 1, flag: 'copper' },
     smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' }
   };
 
@@ -111,9 +113,9 @@
 
   const LAYERS = [
     { name: 'Поверхность',            hours: 8,  reveal: { wood: 30, stone: 30 }, note: 'Лес и камни рядом' },
-    { name: 'Недра 0.2–20%',          hours: 12, reveal: { ore: 40 }, note: 'Найдена медная руда', copper: true },
-    { name: 'Глубокие недра 20–80%',  hours: 20, reveal: { ore: 80 }, note: 'Богатая руда глубже' },
-    { name: 'Ядро 80–100%',           hours: 30, reveal: { ore: 120 }, note: 'Редкие металлы в ядре' }
+    { name: 'Недра 0.2–20%',          hours: 12, deposit: { copper: 150 }, note: 'Найдено медное месторождение', copper: true },
+    { name: 'Глубокие недра 20–80%',  hours: 20, deposit: { copper: 300 }, note: 'Богатая руда глубже' },
+    { name: 'Ядро 80–100%',           hours: 30, deposit: { copper: 500 }, note: 'Крупное месторождение в ядре' }
   ];
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -157,13 +159,14 @@
       housing: 0,
       happiness: 60,
       res: Object.assign(baseRes(), opts.res || {}),
-      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, smelter: 0 }, opts.jobs || {}),
+      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, mine: 0, smelter: 0 }, opts.jobs || {}),
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
       smelt: { mastery: 0 },
       masterMode: 'weapons',
       growth: 0,
-      hungry: 0
+      hungry: 0,
+      aiNext: 0
     };
   }
 
@@ -191,6 +194,7 @@
       done: {},
       flags: {},
       explore: { layer: 0, progress: 0 },
+      deposits: { copper: { amount: 0, discovered: false } },
       chronicle: [],
       nextEvent: 9,
       planet: {
@@ -284,6 +288,7 @@
     if (!def) return { ok: false, why: 'Неизвестная постройка' };
     if ((st.buildings[key] || 0) >= def.max) return { ok: false, why: 'Достигнут предел' };
     if (def.tech && !s.done[def.tech]) return { ok: false, why: 'Нужна технология' };
+    if (def.flag && !s.flags[def.flag]) return { ok: false, why: 'Сначала найдите месторождение' };
     if (st.build) return { ok: false, why: 'Сначала достройте текущее' };
     for (const k in def.cost) {
       if ((st.res[k] || 0) + 1e-9 < def.cost[k]) {
@@ -375,6 +380,72 @@
     return n;
   }
 
+  // ---------- ИИ соседних поселений ----------
+  function aiBuild(s, st) {
+    if (st.build) return;
+    const list = [];
+    if (totalPop(st) >= housingOf(st)) list.push('dwelling');
+    if (!(st.buildings.well > 0)) list.push('well');
+    if (!(st.buildings.tanner > 0) && st.res.hide > 0) list.push('tanner');
+    if (st.res.wood > resCap(st, 'wood') * 0.85 && (st.buildings.warehouse || 0) < 2) list.push('warehouse');
+    for (const key of list) {
+      if (canBuild(s, st.id, key).ok) { startBuild(s, st.id, key); return; }
+    }
+  }
+
+  function aiGovern(s, st, dt) {
+    if (st.owner === 0) return;
+    if (st.build) st.build.workers = Math.max(0, Math.min(st.build.workers || 0, freeWorkers(st)));
+
+    st.aiNext = (st.aiNext == null ? 0 : st.aiNext) - dt;
+    if (st.aiNext > 0) return;
+    st.aiNext = 2;
+
+    const eff = effOf(st);
+    const eaters = totalPop(st);
+    const capF = resCap(st, 'food');
+    const starving = st.res.food < capF * 0.2 || st.hungry > 0;
+
+    const jobs = {};
+    for (const j of JOBS) jobs[j.key] = 0;
+    let free = st.pop;
+    const take = (k, n) => {
+      const v = clamp(Math.round(n), 0, free);
+      jobs[k] = v;
+      free -= v;
+    };
+
+    const foodBase = Math.ceil((eaters * CFG.FOOD_PER_POP) / (3 * eff)) + 1;
+    take('food', starving ? free : foodBase);
+
+    if (!starving) {
+      const waterNeed = Math.max(0, eaters * CFG.WATER_PER_POP - ((st.buildings.well || 0) > 0 ? 4 : 0));
+      take('water', Math.ceil(waterNeed / (4 * eff)));
+
+      // оружие и охота
+      if (s.done.bowSpear && st.res.wood > 15 && (st.res.weapons || 0) < 4) take('master', 1);
+      const armed = Math.floor((st.res.weapons || 0) / 2);
+      if (armed > 0) take('hunt', Math.min(2, armed));
+      if (st.res.hide > 2 && (st.buildings.tanner || 0) > 0) take('tanner', 1);
+
+      aiBuild(s, st);
+
+      if (st.res.wood < resCap(st, 'wood')) take('wood', Math.min(free, 2));
+      if (st.res.stone < resCap(st, 'stone')) take('stone', Math.min(free, 1));
+    }
+
+    // на стройку — хотя бы один свободный
+    if (st.build && free === 0) {
+      for (const k of ['wood', 'stone', 'food']) {
+        if (jobs[k] > 1) { jobs[k]--; free++; break; }
+      }
+    }
+
+    st.jobs = jobs;
+    normalizeJobs(s, st);
+    if (st.build) st.build.workers = free;
+  }
+
   // ---------- тик ----------
   function step(s, dt) {
     s.t += dt;
@@ -384,6 +455,7 @@
 
     for (const st of settlements(s)) {
       st._bowSpear = !!s.done.bowSpear;
+      if (st.owner !== 0) aiGovern(s, st, dt);
       normalizeJobs(s, st);
       tickSettlement(s, st, dt, season);
     }
@@ -435,6 +507,17 @@
         const wood = Math.min(st.res.wood, n * 0.5 * dt);
         st.res.wood -= wood;
         st.res.weapons += n * 2 * dt * Math.min(1, wood / Math.max(1e-6, n * 0.5 * dt));
+      }
+    }
+
+    if ((J.mine || 0) > 0 && (st.buildings.mine || 0) > 0) {
+      const n = J.mine;
+      const dep = s.deposits && s.deposits.copper;
+      if (dep && dep.amount > 0) {
+        const take = Math.min(dep.amount, n * 1.2 * eff * dt);
+        dep.amount -= take;
+        st.res.ore += take;
+        s.flags.mined = true;
       }
     }
 
@@ -578,7 +661,16 @@
       s.explore.progress = 0;
       s.explore.layer++;
       const cap = capital(s);
-      for (const k in layer.reveal) cap.res[k] = (cap.res[k] || 0) + layer.reveal[k];
+      if (layer.reveal) {
+        for (const k in layer.reveal) cap.res[k] = (cap.res[k] || 0) + layer.reveal[k];
+      }
+      if (layer.deposit) {
+        for (const k in layer.deposit) {
+          if (!s.deposits[k]) s.deposits[k] = { amount: 0, discovered: false };
+          s.deposits[k].amount += layer.deposit[k];
+          s.deposits[k].discovered = true;
+        }
+      }
       if (layer.copper) s.flags.copper = true;
       log(s, 'Разведка: ' + layer.name + '. ' + layer.note + '.', 'explore');
     }
@@ -681,6 +773,9 @@
       researchers: researchersOf(s),
       explorers: r1(explorersOf(s)),
       copper: !!s.flags.copper,
+      deposits: {
+        copper: s.deposits && s.deposits.copper ? Math.round(s.deposits.copper.amount) : 0
+      },
       settlements: s.planet.settlements.map(st => settlementSnapshot(s, st))
     };
   }
@@ -701,15 +796,18 @@
     s.explore = raw.explore || { layer: 0, progress: 0 };
     s.chronicle = raw.chronicle || [];
     s.nextEvent = raw.nextEvent != null ? raw.nextEvent : 9;
+    s.deposits = raw.deposits || { copper: { amount: 0, discovered: false } };
+    if (!s.deposits.copper) s.deposits.copper = { amount: 0, discovered: false };
     s.planet = raw.planet;
     for (const st of s.planet.settlements) {
       st.res = Object.assign(baseRes(), st.res || {});
-      st.jobs = Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, smelter: 0 }, st.jobs || {});
+      st.jobs = Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, mine: 0, smelter: 0 }, st.jobs || {});
       st.buildings = st.buildings || {};
       st.smelt = st.smelt || { mastery: 0 };
       st.children = st.children || [];
       st.housing = housingOf(st);
       st.hungry = st.hungry || 0;
+      st.aiNext = st.aiNext || 0;
     }
     return s;
   }

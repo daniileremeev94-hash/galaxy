@@ -117,7 +117,7 @@
     const sn = T.settlementSnapshot(state, st);
     const own = st.owner === 0;
     let html = '<div class="tr-card">' +
-      '<h3>' + (own ? 'Ваше поселение' : 'Чужое поселение') + '</h3>' +
+      '<h3>' + (own ? 'Ваше поселение' : 'Чужое поселение · ИИ') + '</h3>' +
       '<div class="tr-settle-name">' + st.name + '</div>' +
       '<div class="tr-row"><span>Население</span><b id="selPop">' + sn.pop + '</b></div>' +
       '<div class="tr-row"><span>Дети</span><b id="selKids">' + sn.children + '</b></div>' +
@@ -162,7 +162,8 @@
     if (!st) { box.innerHTML = ''; return; }
     if (st.owner !== 0) {
       box.innerHTML = '<div class="tr-card"><h3>Управление</h3>' +
-        '<div class="small muted">Это поселение вам не принадлежит. Можно только наблюдать.</div></div>';
+        '<div class="small muted">Поселением управляет ИИ. Можно только наблюдать: он сам решает, ' +
+        'что строить и чем занимать жителей.</div></div>';
       return;
     }
 
@@ -244,6 +245,8 @@
       case 'master': return st.masterMode === 'tools' ? '🪓 инструменты (дерево + камень)' : '🏹 оружие (дерево)';
       case 'explore': return '🔭 открывает слои недр (общее)';
       case 'research': return '📖 время на изучение (общее)';
+      case 'mine': return '⛏ 1.2 руды/ч с человека · месторождение: ' +
+        (state.deposits && state.deposits.copper ? Math.round(state.deposits.copper.amount) : 0);
       case 'smelter': return '🔥 руда + дерево → медь';
       default: return '';
     }
@@ -293,7 +296,8 @@
     html += '<div class="tr-layer">' +
       '<div class="tr-row"><span>Разведка недр · общая</span><b id="layerPct">0%</b></div>' +
       '<div class="tr-bar"><i id="layerBar" style="width:0%"></i></div>' +
-      '<div class="small muted" id="layerInfo"></div></div>';
+      '<div class="small muted" id="layerInfo"></div>' +
+      '<div class="small muted" id="depositInfo"></div></div>';
 
     html += '</div>';
 
@@ -314,12 +318,15 @@
       setText('layerPct', '100%');
       setWidth('layerBar', 100);
       setText('layerInfo', 'Все слои разведаны.');
-      return;
+    } else {
+      setText('layerPct', Math.round(sn.layerProgress * 100) + '%');
+      setWidth('layerBar', sn.layerProgress * 100);
+      setText('layerInfo', sn.layer.name + ' · ' + sn.layer.hours + ' ч работы разведчиков · ' +
+        (s.explore.layer + 1) + ' / ' + T.LAYERS.length);
     }
-    setText('layerPct', Math.round(sn.layerProgress * 100) + '%');
-    setWidth('layerBar', sn.layerProgress * 100);
-    setText('layerInfo', sn.layer.name + ' · ' + sn.layer.hours + ' ч работы разведчиков · ' +
-      (s.explore.layer + 1) + ' / ' + T.LAYERS.length);
+    if (sn.deposits.copper > 0) setText('depositInfo', 'Медное месторождение: ' + sn.deposits.copper);
+    else if (s.flags.copper) setText('depositInfo', 'Медное месторождение выработано.');
+    else setText('depositInfo', 'Медь ещё не найдена.');
   }
 
   function setText(id, text) {
