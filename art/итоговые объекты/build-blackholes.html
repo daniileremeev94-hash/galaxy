@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Чёрные дыры 1024</title>
+<style>
+  html, body { margin: 0; background: #04050a; }
+  canvas { width: 256px; height: 256px; display: block; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 1024;
+const grid = document.getElementById('grid');
+const ASSETS = {};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+function rgb(r, g, b, a) { return 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (a == null ? 1 : a) + ')'; }
+
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < oct; i++) { s += a * noise2(x * f, y * f, seed + i * 17); norm += a; f *= 2.03; a *= 0.5; }
+  return s / norm;
+}
+
+function drawBackground(ctx, seed, tint) {
+  if (location.search.includes('alpha')) return;   // ?alpha — экспорт с прозрачным фоном
+  const r = mulberry32(seed);
+  const g = ctx.createRadialGradient(512, 440, 60, 512, 512, 760);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  for (let i = 0; i < 5; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 240 + r() * 400;
+    const ng = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.035 + r() * 0.035));
+    ng.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.strokeStyle = 'rgba(86,216,255,0.045)';
+  ctx.lineWidth = 1.5;
+  const hs = 88, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 8; row++) {
+    for (let col = -1; col < 8; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 300; i++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = 0.12 + r() * 0.7;
+    ctx.fillStyle = r() < 0.18 ? rgb(255, 220, 150, a) : rgb(200, 230, 255, a);
+    ctx.beginPath(); ctx.arc(x, y, 0.6 + r() * 1.8, 0, 6.2832); ctx.fill();
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Аккреционный диск: попиксельный рендер, мягкие края, турбулентные струи,
+//  доплеровское усиление, тень горизонта и фотонное кольцо.
+// ---------------------------------------------------------------------------
+const PALETTES = [
+  { mid: [156, 208, 255], outer: [255, 158, 108] },
+  { mid: [126, 228, 246], outer: [255, 178, 124] },
+  { mid: [184, 166, 255], outer: [255, 146, 136] },
+  { mid: [206, 230, 255], outer: [255, 192, 152] },
+  { mid: [118, 212, 236], outer: [252, 168, 128] }
+];
+
+function drawBH(cv, variant) {
+  const ctx = cv.getContext('2d');
+  const seed = 9700 + variant * 131;
+  const pal = PALETTES[variant % PALETTES.length];
+  const tint = pal.mid;
+  drawBackground(ctx, seed, tint);
+
+  const cx = 512, cy = 512;
+  const angle = -0.30 + variant * 0.15;
+  const rs = 78;
+  const shadowR = rs * 1.92;
+  const inner = shadowR * 1.14;
+  const outer = 470 + (variant % 4) * 16;
+  const tilt = 0.33;
+
+  const halo = ctx.createRadialGradient(cx, cy, shadowR * 0.9, cx, cy, 720);
+  halo.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.18));
+  halo.addColorStop(0.30, rgb(tint[0], tint[1], tint[2], 0.08));
+  halo.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  // ---- диск ----
+  const SS = SIZE;
+  const c2 = SS / 2;
+  const in2 = inner, out2 = outer;
+  const cosA = Math.cos(angle), sinA = Math.sin(angle);
+
+  const far = document.createElement('canvas');
+  far.width = SS; far.height = SS;
+  const near = document.createElement('canvas');
+  near.width = SS; near.height = SS;
+  const fctx = far.getContext('2d');
+  const nctx = near.getContext('2d');
+  const fImg = fctx.createImageData(SS, SS);
+  const nImg = nctx.createImageData(SS, SS);
+  const fd = fImg.data, nd = nImg.data;
+
+  for (let y = 0; y < SS; y++) {
+    for (let x = 0; x < SS; x++) {
+      const dx = x - c2, dy = y - c2;
+      const X = dx * cosA + dy * sinA;
+      const wob = (fbm(x * 0.012, y * 0.008, seed + 71, 3) - 0.5) * 4;
+      const Y = -dx * sinA + dy * cosA + wob;
+      const yy = Y / tilt;
+      const rho = Math.sqrt(X * X + yy * yy);
+      if (rho < in2 * 0.92 || rho > out2 * 1.05) continue;
+
+      const ph = Math.atan2(yy, X);
+
+      const warp = fbm(rho * 0.004, ph * 1.5, seed + 11, 3);
+      const n1 = fbm(rho * 0.042, ph * 0.9 + 2.2 * warp, seed, 4);   // радиальные полосы
+      const n2 = fbm(rho * 0.085, ph * 2.6, seed + 41, 3);
+      const n3 = fbm(rho * 0.24, ph * 9.0, seed + 83, 2);            // мелкая рябь
+      const turb = 0.20 + 1.45 * n1 + 0.40 * (n2 - 0.5) + 0.45 * Math.pow(n3, 2.0);
+
+      const innerEdge = smoothstep(in2 * 0.94, in2 * 1.03, rho);
+      const outerEdge = 1 - smoothstep(out2 * 0.30, out2 * 0.98, rho);
+      const radial = Math.pow(in2 / Math.max(rho, in2 * 0.85), 0.55);
+      const ringBoost = 1 + 1.3 * Math.exp(-Math.pow((rho - in2 * 1.03) / (in2 * 0.09), 2));
+
+      const dop = 0.62 + 0.62 * (0.5 + 0.5 * Math.cos(ph + 0.28));
+
+      let inten = innerEdge * outerEdge * radial * turb * dop * ringBoost * 1.02;
+      inten *= 1.30 - 0.40 * clamp((rho - in2) / (out2 - in2), 0, 1);
+      if (inten <= 0.001) continue;
+
+      const t = clamp((rho - in2) / (out2 - in2), 0, 1);
+      let cr, cg, cb;
+      if (t < 0.16) {
+        const k = t / 0.16;
+        cr = lerp(255, pal.mid[0], k);
+        cg = lerp(250, pal.mid[1], k);
+        cb = lerp(238, pal.mid[2], k);
+      } else {
+        const k = (t - 0.16) / 0.84;
+        cr = lerp(pal.mid[0], pal.outer[0], k * 0.50);
+        cg = lerp(pal.mid[1], pal.outer[1], k * 0.50);
+        cb = lerp(pal.mid[2], pal.outer[2], k * 0.50);
+      }
+      const hot = smoothstep(0.62, 1.05, n1) * 0.45;
+      cr = lerp(cr, 255, hot); cg = lerp(cg, 252, hot); cb = lerp(cb, 246, hot);
+
+      const a = clamp(inten, 0, 1);
+      const off = (y * SS + x) * 4;
+      const cc = Y < 0 ? fd : nd;
+      cc[off]     = Math.min(255, cc[off]     + cr);
+      cc[off + 1] = Math.min(255, cc[off + 1] + cg);
+      cc[off + 2] = Math.min(255, cc[off + 2] + cb);
+      cc[off + 3] = Math.min(255, cc[off + 3] + a * 255);
+    }
+  }
+  fctx.putImageData(fImg, 0, 0);
+  nctx.putImageData(nImg, 0, 0);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.filter = 'blur(1.8px)';
+  ctx.drawImage(far, 0, 0, SIZE, SIZE);
+  ctx.restore();
+
+  // тень горизонта
+  const shadow = ctx.createRadialGradient(cx, cy, shadowR * 0.92, cx, cy, shadowR * 1.10);
+  shadow.addColorStop(0, 'rgba(0,0,0,1)');
+  shadow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = shadow;
+  ctx.beginPath(); ctx.arc(cx, cy, shadowR * 1.10, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#000000';
+  ctx.beginPath(); ctx.arc(cx, cy, shadowR * 0.95, 0, 6.2832); ctx.fill();
+
+  // фотонное кольцо: тонкое, слегка неоднородное по яркости
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glowRing = ctx.createRadialGradient(cx, cy, 0, cx, cy, shadowR * 1.36);
+  glowRing.addColorStop(0, rgb(pal.mid[0], pal.mid[1], pal.mid[2], 0));
+  glowRing.addColorStop(0.70, rgb(pal.mid[0], pal.mid[1], pal.mid[2], 0));
+  glowRing.addColorStop(0.755, rgb(pal.mid[0], pal.mid[1], pal.mid[2], 0.30));
+  glowRing.addColorStop(0.85, rgb(pal.mid[0], pal.mid[1], pal.mid[2], 0.10));
+  glowRing.addColorStop(1, rgb(pal.mid[0], pal.mid[1], pal.mid[2], 0));
+  ctx.fillStyle = glowRing;
+  ctx.beginPath(); ctx.arc(cx, cy, shadowR * 1.36, 0, 6.2832); ctx.fill();
+
+  ctx.filter = 'blur(1.6px)';
+  const segs = 64;
+  for (let s = 0; s < segs; s++) {
+    const a0 = (s / segs) * 6.2832;
+    const a1 = ((s + 1.15) / segs) * 6.2832;
+    const k = 0.5 + 0.55 * fbm(s * 0.35, 3.1, seed + 61, 2);
+    const am = (a0 + a1) / 2;
+    const face = 0.45 + 0.55 * Math.abs(Math.cos(am - angle));
+    ctx.strokeStyle = rgb(252, 250, 246, (0.30 + 0.40 * k) * face);
+    ctx.lineWidth = 2.2 + 2.0 * k;
+    ctx.beginPath();
+    ctx.arc(cx, cy, shadowR * (0.998 + 0.012 * (k - 0.7)), a0, a1);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // передняя половина диска
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.filter = 'blur(1.8px)';
+  ctx.drawImage(near, 0, 0, SIZE, SIZE);
+  ctx.restore();
+
+  // линзированная дуга над тенью
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.filter = 'blur(10px)';
+  ctx.strokeStyle = rgb(pal.mid[0], pal.mid[1], pal.mid[2], 0.20);
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.ellipse(0, -shadowR * 0.05, shadowR * 1.02, shadowR * 0.92, 0, Math.PI * 1.08, Math.PI * 1.92);
+  ctx.stroke();
+  ctx.restore();
+
+  const vg = ctx.createRadialGradient(cx, cy, 330, cx, cy, 760);
+  vg.addColorStop(0, 'rgba(2,4,10,0)');
+  vg.addColorStop(1, 'rgba(2,4,10,0.5)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+}
+
+const N = Math.max(1, Math.min(6, +(new URLSearchParams(location.search).get('n') || 5)));
+for (let i = 0; i < N; i++) {
+  const cv = document.createElement('canvas');
+  cv.width = SIZE; cv.height = SIZE;
+  grid.appendChild(cv);
+  drawBH(cv, i);
+  ASSETS['blackhole-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+}
+
+if (location.search.includes('export')) {
+  document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+}
+</script>
+</body>
+</html>
+

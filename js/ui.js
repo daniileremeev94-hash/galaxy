@@ -2402,10 +2402,12 @@
       actions = '<button class="big" data-act="request" data-pid="' + pid + '">Запросить разрешение</button>' +
         '<button class="big ghost" data-act="force" data-pid="' + pid + '">Захватить силой</button>';
     }
+    actions += faunaActionButtons(pid, owner);
 
     const habOk = GM.habitableForRace(state.player.race, p);
     const habWhy = habOk ? '' : GM.habitabilityWhy(state.player.race, p);
     const atmo = GM.atmosphereOf(p);
+    const fauna = GM.faunaDescribe(state, pid);
 
     const html = '<h2>' + p.name + (p.isDwarf ? ' <span class="muted small">карликовая</span>' : '') + '</h2>' +
       '<div class="sub">' + p.typeName + ' · ' + star.name + '</div>' +
@@ -2421,6 +2423,8 @@
       '<div class="kv"><span class="muted">Атмосфера</span><b class="' + (atmo.ok ? '' : 'neg') + '">' + atmo.name + '</b></div>' +
       '<div class="small muted" style="margin:2px 0 8px">Состав: ' + atmo.mix + '</div>' +
       '<div class="kv"><span class="muted">Биосфера</span><b>' + bioLine(p) + '</b></div>' +
+      (bioSubLine(p) ? '<div class="kv"><span class="muted">Подземный океан</span><b>' + bioSubLine(p) + '</b></div>' : '') +
+      (fauna ? '<div class="kv"><span class="muted">Фауна</span><b>' + fauna + '</b></div>' : '') +
       '<div class="kv"><span class="muted">Статус</span><b>' + status + '</b></div>' +
       '</div>' +
       '<h3>Действия</h3>' + actions + hint;
@@ -2430,8 +2434,16 @@
   // строка биосферы для карточки планеты
   function bioLine(p) {
     if (!BIO || !p || !state) return '—';
-    if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant') return 'жизни нет · гигант';
+    if (p.typeKey === 'solidGiant' || p.typeKey === 'metal') return 'жизни нет';
     return BIO.describe(BIO.forPlanet(p, state.seed));
+  }
+
+  // отдельная строка для подземного океана (может жить параллельно с поверхностью)
+  function bioSubLine(p) {
+    if (!BIO || !BIO.forSubsurface || !p || !state) return '';
+    if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant' || p.typeKey === 'metal') return '';
+    const bio = BIO.forSubsurface(p, state.seed);
+    return bio && bio.alive ? BIO.describe(bio) : '';
   }
 
   function planetStatusTag(pid) {
@@ -2439,6 +2451,16 @@
     if (owner === undefined) return '<span class="tag">свободна</span>';
     if (owner === 0) return '<span class="tag own">ваша колония</span>';
     return '<span class="tag war">' + GM.factionName(state, owner) + '</span>';
+  }
+
+  // кнопки охоты на космическую фауну
+  function faunaActionButtons(pid, owner) {
+    if (owner !== undefined && owner !== 0) return '';
+    const opts = GM.faunaHuntOptions(state, pid);
+    return opts.map(o =>
+      '<button class="big ghost" data-act="hunt" data-pid="' + pid + '" data-kind="' + o.kind + '">' +
+      'Охота: ' + o.label + ' (' + o.count + ')</button>'
+    ).join('');
   }
 
   function planetActionButtons(pid) {
@@ -2456,6 +2478,7 @@
       html += '<button class="big" data-act="request" data-pid="' + pid + '">Запросить разрешение</button>';
       html += '<button class="big ghost" data-act="force" data-pid="' + pid + '">Захватить силой</button>';
     }
+    html += faunaActionButtons(pid, owner);
     return html;
   }
 
@@ -2491,6 +2514,7 @@
     const habOk = GM.habitableForRace(state.player.race, p);
     const habWhy = habOk ? '' : GM.habitabilityWhy(state.player.race, p);
     const atmo = GM.atmosphereOf(p);
+    const fauna = GM.faunaDescribe(state, pid);
 
     panelMode = null;
     planetViewPid = pid;
@@ -2507,6 +2531,8 @@
       (habOk ? '' : '<div class="kv"><span class="muted">Почему непригодна</span><b class="neg">' + habWhy + '</b></div>') +
       '<div class="kv"><span class="muted">Атмосфера</span><b class="' + (atmo.ok ? '' : 'neg') + '">' + atmo.name + '</b></div>' +
       '<div class="kv"><span class="muted">Биосфера</span><b>' + bioLine(p) + '</b></div>' +
+      (bioSubLine(p) ? '<div class="kv"><span class="muted">Подземный океан</span><b>' + bioSubLine(p) + '</b></div>' : '') +
+      (fauna ? '<div class="kv"><span class="muted">Фауна</span><b>' + fauna + '</b></div>' : '') +
       '<div class="kv"><span class="muted">Спутники</span><b>' + ((p.moons || []).length || '—') + '</b></div>' +
       '<div class="kv"><span class="muted">Статус</span><b>' + planetStatusTag(pid) + '</b></div>' +
       '</div>' +
@@ -3359,6 +3385,19 @@
       closeModal();
       if (panelMode === 'hex') renderPanel();
       updateHud();
+    } else if (act === 'hunt') {
+      const r = GM.huntFauna(state, pid, el.dataset.kind);
+      if (!r.ok) {
+        toast(r.why);
+      } else {
+        const loot = Object.keys(r.loot || {}).map(k => {
+          const res = D.RES_BY_KEY[k];
+          return (res ? res.name : k) + ' +' + r.loot[k];
+        }).join(', ');
+        toast('Добыто: ' + loot);
+      }
+      openPlanetCard(pid);
+      updateHud();
     } else if (act === 'starback') {
       goBack();
     } else if (act === 'planetview') {
@@ -3545,11 +3584,12 @@
     continental: ['#86e0a8', '#14607a'],
     ocean:       ['#6fc8ff', '#0d3f86'],
     metal:       ['#c9d2dd', '#4a5568'],
+    frozen:      ['#b9dcff', '#274b6e'],
     gasGiant:    ['#f4a6cd', '#6d2456'],
     solidGiant:  ['#b9a8ff', '#372a7a']
   };
   const PLANET_ICONS = {
-    desert: '🏜', continental: '🌍', ocean: '🌊',
+    desert: '🏜', continental: '🌍', ocean: '🌊', frozen: '❄️',
     metal: '⚙️', gasGiant: '🪐', solidGiant: '🧊'
   };
   let quick = null;
@@ -3559,12 +3599,13 @@
     return PLANET_COLORS[p.typeKey] || ['#9fb3c8', '#334155'];
   }
 
-  // Несколько разных свободных планет, пригодных для колонии
+  // Стартовая планета: только материк или океан, с пригодной атмосферой
+  // и нормальной температурой. Пустыни/льды — для колоний, не для старта.
   function planetFitsForChoice(p) {
-    if (p.temperature < 100 || p.temperature > 200) return false;
+    if (!p || p.isDwarf) return false;
+    if (p.temperature < 0 || p.temperature > 100) return false;
     if (!GM.atmosphereOf(p).ok) return false;
-    if (p.typeKey === 'continental' || p.typeKey === 'ocean') return true;
-    return p.typeKey === 'desert' && !!(p.deposits && p.deposits.water);
+    return p.typeKey === 'continental' || p.typeKey === 'ocean';
   }
 
   function samplePlanets(s, count, used, allTypes) {
@@ -3578,7 +3619,11 @@
       if (!st.planets.length) continue;
       const p = st.planets[Math.floor(Math.random() * st.planets.length)];
       if (s.owners.has(p.id) || taken.has(p.id)) continue;
-      if (allTypes ? !planetFitsForChoice(p) : !GM.habitableForRace(s.player.race, p)) continue;
+      if (allTypes) {
+        if (!planetFitsForChoice(p)) continue;
+      } else if (!GM.habitableForRace(s.player.race, p) || !GM.homePlanetForRace(s.player.race, p)) {
+        continue;
+      }
       taken.add(p.id);
       out.push(p);
     }
@@ -3643,6 +3688,10 @@
   function settleQuickPlanet(planet) {
     if (!quick || !planet) return;
     const q = quick;
+    if (!GM.homePlanetForRace(q.state.player.race, planet)) {
+      toast('Эта раса не может стартовать на такой планете');
+      return;
+    }
     const token = q.token = (q.token || 0) + 1;
     $('worldStart').classList.add('hidden');
 
@@ -3722,7 +3771,6 @@
   // Планета → раса → игра (кнопка «Новая игра» в меню игры)
   function planetRaceHint(p) {
     if (p.typeKey === 'ocean') return { env: 'water', size: 'medium', text: 'Океан: лучше подходит водная раса' };
-    if (p.typeKey === 'desert') return { env: 'land', size: 'small', text: 'Пустыня: лучше подходят малые наземные' };
     return { env: 'land', size: 'medium', text: 'Материки: подходят любой расе' };
   }
 
@@ -3773,6 +3821,10 @@
     $('newGame').classList.remove('hidden');
     $('startPlanetGame').onclick = () => {
       if (!quick) return;
+      if (!GM.homePlanetForRace({ env: pendingRace.env, size: pendingRace.size }, planet)) {
+        toast('Эта раса не может стартовать на такой планете');
+        return;
+      }
       quick.state.player.race = { env: pendingRace.env, size: pendingRace.size };
       $('newGame').classList.add('hidden');
       settleQuickPlanet(planet);

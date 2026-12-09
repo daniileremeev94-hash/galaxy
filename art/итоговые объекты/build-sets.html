@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Пробные объекты v2</title>
+<style>
+  html, body { margin: 0; background: #04050a; color: #8ab; font: 13px "Segoe UI", sans-serif; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+  canvas { width: 128px; height: 128px; display: block; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 512;
+const ASSETS = {};
+const grid = document.getElementById('grid');
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+const smooth = t => t * t * (3 - 2 * t);
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = smooth(xf), v = smooth(yf);
+  const a = v00 + (v10 - v00) * u, b = v01 + (v11 - v01) * u;
+  return a + (b - a) * v;
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, amp = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) { s += amp * noise2(x * f, y * f, seed + i * 17); f *= 2; amp *= 0.5; }
+  return s;
+}
+function ridged(x, y, seed, oct) {
+  let s = 0, amp = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) {
+    let n = noise2(x * f, y * f, seed + i * 37);
+    n = 1 - Math.abs(n * 2 - 1);
+    s += n * amp; f *= 2; amp *= 0.5;
+  }
+  return s;
+}
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+const tc = (t, a) => 'rgba(' + Math.min(255, t[0] * 255 | 0) + ',' + Math.min(255, t[1] * 255 | 0) + ',' + Math.min(255, t[2] * 255 | 0) + ',' + a + ')';
+
+// ---------- фон карточки ----------
+function backdrop(c, seed, tint) {
+  const r = mulberry32(seed);
+  const g = c.createRadialGradient(256, 220, 30, 256, 256, 380);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  c.fillStyle = g;
+  c.fillRect(0, 0, SIZE, SIZE);
+  for (let i = 0; i < 4; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 130 + r() * 200;
+    const ng = c.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, 'rgba(' + (tint[0] | 0) + ',' + (tint[1] | 0) + ',' + (tint[2] | 0) + ',' + (0.035 + r() * 0.035) + ')');
+    ng.addColorStop(1, 'rgba(' + (tint[0] | 0) + ',' + (tint[1] | 0) + ',' + (tint[2] | 0) + ',0)');
+    c.fillStyle = ng;
+    c.fillRect(0, 0, SIZE, SIZE);
+  }
+  c.strokeStyle = 'rgba(86,216,255,0.05)';
+  c.lineWidth = 1;
+  const hs = 44, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 12; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      c.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) c.moveTo(px, py); else c.lineTo(px, py);
+      }
+      c.closePath();
+      c.stroke();
+    }
+  }
+  for (let i = 0; i < 170; i++) {
+    const x = r() * SIZE, y = r() * SIZE, a = 0.15 + r() * 0.75;
+    c.fillStyle = r() < 0.18 ? 'rgba(255,220,150,' + a + ')' : 'rgba(200,230,255,' + a + ')';
+    c.beginPath(); c.arc(x, y, 0.5 + r() * 1.4, 0, 6.2832); c.fill();
+  }
+}
+
+// ---------- текстуры ----------
+function load(src) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+function texData(img, w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0, w, h);
+  return { data: x.getImageData(0, 0, w, h).data, w, h };
+}
+function texSample(t, u, v) {
+  if (!t) return [140, 140, 140];
+  u = u % 1; if (u < 0) u += 1;
+  v = v < 0 ? 0 : v > 0.9999 ? 0.9999 : v;
+  const x = u * (t.w - 1), y = v * (t.h - 1);
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const x1 = Math.min(t.w - 1, x0 + 1), y1 = Math.min(t.h - 1, y0 + 1);
+  const fx = x - x0, fy = y - y0;
+  const i00 = (y0 * t.w + x0) * 4, i10 = (y0 * t.w + x1) * 4;
+  const i01 = (y1 * t.w + x0) * 4, i11 = (y1 * t.w + x1) * 4;
+  const out = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const a = t.data[i00 + k] + (t.data[i10 + k] - t.data[i00 + k]) * fx;
+    const b = t.data[i01 + k] + (t.data[i11 + k] - t.data[i01 + k]) * fx;
+    out[k] = a + (b - a) * fy;
+  }
+  return out;
+}
+
+const LIGHT = (function () { const l = [-0.40, -0.50, 0.77]; const m = Math.hypot(l[0], l[1], l[2]); return [l[0] / m, l[1] / m, l[2] / m]; })();
+
+function craters(c, cx, cy, R, seed, count) {
+  const r = mulberry32(seed);
+  c.save();
+  c.beginPath(); c.arc(cx, cy, R, 0, 6.2832); c.clip();
+  for (let i = 0; i < count; i++) {
+    const a = r() * 6.2832, rr = Math.sqrt(r()) * R * 0.94;
+    const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    const cr = 5 + r() * R * 0.10;
+    const g = c.createRadialGradient(x - cr * 0.3, y - cr * 0.3, cr * 0.1, x, y, cr);
+    g.addColorStop(0, 'rgba(20,20,24,0.45)');
+    g.addColorStop(0.7, 'rgba(20,20,24,0.12)');
+    g.addColorStop(0.92, 'rgba(255,255,255,0.10)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.beginPath(); c.arc(x, y, cr, 0, 6.2832); c.fill();
+  }
+  c.restore();
+}
+
+// мягкое атмосферное свечение по краю — убирает жёсткий обрез
+function halo(c, cx, cy, R, color, strength, spread) {
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const g = c.createRadialGradient(cx, cy, R * 0.88, cx, cy, R * (1 + spread));
+  g.addColorStop(0, 'rgba(' + color.join(',') + ',' + strength + ')');
+  g.addColorStop(0.35, 'rgba(' + color.join(',') + ',' + strength * 0.5 + ')');
+  g.addColorStop(1, 'rgba(' + color.join(',') + ',0)');
+  c.fillStyle = g;
+  c.beginPath(); c.arc(cx, cy, R * (1 + spread), 0, 6.2832); c.fill();
+  c.restore();
+}
+
+// ---------- сфера по текстуре ----------
+function sphereTex(c, opt) {
+  const cx = 256, cy = 256, R = opt.R || 146;
+  const seed = opt.seed || 1, tex = opt.tex;
+  const tint = opt.tint || [1, 1, 1];
+  const contrast = opt.contrast == null ? 1 : opt.contrast;
+  const ambient = opt.ambient == null ? 0.3 : opt.ambient;
+  const spec = opt.spec || 0;
+  const lava = !!opt.lava;
+  const ice = !!opt.ice;
+  const veins = !!opt.veins;
+  const rimColor = opt.rimColor || [120, 150, 190];
+  const rimStrength = opt.rimStrength == null ? 0.22 : opt.rimStrength;
+  const uOff = opt.uOff == null ? (seed * 0.137) % 1 : opt.uOff;
+  const img = c.getImageData(0, 0, SIZE, SIZE);
+  const d = img.data;
+
+  for (let y = Math.floor(cy - R); y < cy + R; y++) {
+    for (let x = Math.floor(cx - R); x < cx + R; x++) {
+      if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) continue;
+      const dx = (x - cx) / R, dy = (y - cy) / R;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 1) continue;
+      const dz = Math.sqrt(1 - d2);
+      const u = Math.atan2(dx, dz) / 6.2832 + 0.5 + uOff;
+      const v = dy * 0.5 + 0.5;
+
+      let col = texSample(tex, u, v);
+      const n = fbm(u * 6, v * 6, seed, 3);
+      const k0 = 0.90 + (n - 0.5) * 0.22 * contrast;
+      col = [col[0] * k0 * tint[0], col[1] * k0 * tint[1], col[2] * k0 * tint[2]];
+
+      if (opt.cloudTex) {
+        const cl = texSample(opt.cloudTex, u + uOff * 0.77, v);
+        const clam = (cl[0] * 0.30 + cl[1] * 0.59 + cl[2] * 0.11) / 255;
+        const ca = clamp01((clam - 0.42) * 2.2) * (opt.cloudAlpha == null ? 0.8 : opt.cloudAlpha);
+        col = mix(col, [240, 246, 252], ca);
+      }
+
+      if (ice) {
+        const crack = ridged(u * 9 + 2, v * 9 + 2, seed + 4, 4);
+        col = mix(col, [240, 250, 255], 0.30 + clamp01(crack - 0.55) * 0.55);
+      }
+      if (veins) {
+        const vein = ridged(u * 8 + 3, v * 8 + 3, seed + 13, 4);
+        col = mix(col, opt.veinColor || [170, 126, 78], clamp01(vein - 0.50) * 0.9);
+      }
+
+      let r = col[0], g = col[1], b = col[2];
+      if (lava) {
+        const crack = ridged(u * 11 + 1, v * 11 + 1, seed + 7, 4);
+        const glow = clamp01((crack - 0.58) * 4.4);
+        r = r * (1 - glow) + 255 * glow;
+        g = g * (1 - glow) + 125 * glow;
+        b = b * (1 - glow) + 40 * glow;
+      }
+
+      const lam = Math.max(0, dx * LIGHT[0] + dy * LIGHT[1] + dz * LIGHT[2]);
+      const fall = Math.pow(lam, opt.falloff || 1.15);
+      const shade = ambient + (1 - ambient) * fall;
+      r *= shade; g *= shade; b *= shade;
+
+      // затенение у края на теневой стороне — объём
+      const occ = Math.pow(1 - dz, 2.2) * (1 - lam) * (opt.occ == null ? 0.18 : opt.occ);
+      r *= (1 - occ); g *= (1 - occ); b *= (1 - occ);
+
+      // слабый отражённый свет с теневой стороны
+      const bounce = Math.max(0, -(dx * LIGHT[0] + dy * LIGHT[1] + dz * LIGHT[2])) * (opt.bounce == null ? 0.06 : opt.bounce);
+      r += rimColor[0] * bounce;
+      g += rimColor[1] * bounce;
+      b += rimColor[2] * bounce;
+
+      if (lava) {
+        const em = Math.pow(1 - lam, 2) * 0.30;
+        r += 90 * em; g += 35 * em; b += 8 * em;
+        const hz = Math.pow(1 - dz, 3) * clamp01(lam * 2);
+        r += 120 * hz; g += 45 * hz; b += 10 * hz;
+      }
+      if (spec) {
+        const sp = Math.pow(lam, 16) * spec + Math.pow(lam, 4) * spec * 0.2;
+        r += 230 * sp; g += 235 * sp; b += 245 * sp;
+      }
+      const rim = Math.pow(1 - dz, 2.6) * rimStrength;
+      r = r * (1 - rim * 0.5) + rimColor[0] * rim;
+      g = g * (1 - rim * 0.5) + rimColor[1] * rim;
+      b = b * (1 - rim * 0.5) + rimColor[2] * rim;
+
+      const i = (y * SIZE + x) * 4;
+      d[i] = Math.min(255, r); d[i + 1] = Math.min(255, g); d[i + 2] = Math.min(255, b); d[i + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+}
+
+// ---------- звезда: корона, плазменные выбросы, свечение ----------
+function starTex(c, opt) {
+  const cx = 256, cy = 256, R = opt.R, tint = opt.tint, seed = opt.seed, tex = opt.tex;
+
+  // внешнее свечение
+  const g0 = c.createRadialGradient(cx, cy, R * 0.55, cx, cy, R * 3.4);
+  g0.addColorStop(0, tc(tint, 0.22));
+  g0.addColorStop(0.4, tc(tint, 0.09));
+  g0.addColorStop(1, tc(tint, 0));
+  c.fillStyle = g0;
+  c.fillRect(0, 0, SIZE, SIZE);
+
+  // плазменные выбросы и петли
+  const rnd = mulberry32(seed + 5);
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 10; i++) {
+    const a = rnd() * 6.2832, dist = R * (1.0 + rnd() * 0.22), rad = R * (0.10 + rnd() * 0.15);
+    const x = cx + Math.cos(a) * dist, y = cy + Math.sin(a) * dist;
+    const g = c.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, tc(tint, 0.26 + rnd() * 0.18));
+    g.addColorStop(0.55, tc(tint, 0.10));
+    g.addColorStop(1, tc(tint, 0));
+    c.fillStyle = g;
+    c.beginPath(); c.arc(x, y, rad, 0, 6.2832); c.fill();
+  }
+  for (let i = 0; i < 7; i++) {
+    const a0 = rnd() * 6.2832, span = 0.22 + rnd() * 0.32, rr = R * (1.03 + rnd() * 0.14);
+    c.lineCap = 'round';
+    c.beginPath();
+    for (let t = 0; t <= 1.001; t += 0.05) {
+      const a = a0 + span * t;
+      const r = rr * (1 + 0.10 * Math.sin(Math.PI * t));
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      if (t === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.strokeStyle = tc(tint, 0.10);
+    c.lineWidth = Math.max(4, R * 0.05);
+    c.stroke();
+    c.strokeStyle = tc(tint, 0.22);
+    c.lineWidth = Math.max(1.5, R * 0.012);
+    c.stroke();
+  }
+  c.restore();
+
+  // тело
+  const img = c.getImageData(0, 0, SIZE, SIZE);
+  const d = img.data;
+  for (let y = Math.floor(cy - R); y < cy + R; y++) {
+    for (let x = Math.floor(cx - R); x < cx + R; x++) {
+      if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) continue;
+      const dx = (x - cx) / R, dy = (y - cy) / R, d2 = dx * dx + dy * dy;
+      if (d2 > 1) continue;
+      const dz = Math.sqrt(1 - d2);
+      const u = Math.atan2(dx, dz) / 6.2832 + 0.5;
+      const v = dy * 0.5 + 0.5;
+      const col = texSample(tex, u, v);
+      const lum = (col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11) / 255;
+      const k = 0.40 + lum * 1.05;
+      const wh = Math.pow(lum, 3.2) * 140;
+      const limb = 1 + Math.pow(1 - dz, 3) * 0.35;
+      const cc = [
+        Math.min(255, (tint[0] * 255 * k + wh) * limb),
+        Math.min(255, (tint[1] * 255 * k + wh) * limb),
+        Math.min(255, (tint[2] * 255 * k + wh) * limb)
+      ];
+      const i = (y * SIZE + x) * 4;
+      d[i] = cc[0]; d[i + 1] = cc[1]; d[i + 2] = cc[2]; d[i + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+
+  // яркое кольцо у лимба
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const g2 = c.createRadialGradient(cx, cy, R * 0.75, cx, cy, R * 1.12);
+  g2.addColorStop(0, tc(tint, 0));
+  g2.addColorStop(0.75, tc(tint, 0.16));
+  g2.addColorStop(1, tc(tint, 0));
+  c.fillStyle = g2;
+  c.beginPath(); c.arc(cx, cy, R * 1.12, 0, 6.2832); c.fill();
+  c.restore();
+}
+
+function featherCanvas(g, cx, cy, R, soft) {
+  g.globalCompositeOperation = 'destination-in';
+  const grd = g.createRadialGradient(cx, cy, Math.max(0, R - soft), cx, cy, R);
+  grd.addColorStop(0, 'rgba(0,0,0,1)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.beginPath(); g.arc(cx, cy, R, 0, 6.2832); g.fill();
+  g.globalCompositeOperation = 'source-over';
+}
+
+function starBody(c, opt) {
+  const cx = 256, cy = 256, R = opt.R, tint = opt.tint, tex = opt.tex;
+  const img = c.getImageData(0, 0, SIZE, SIZE);
+  const d = img.data;
+  for (let y = Math.floor(cy - R); y < cy + R; y++) {
+    for (let x = Math.floor(cx - R); x < cx + R; x++) {
+      if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) continue;
+      const dx = (x - cx) / R, dy = (y - cy) / R, d2 = dx * dx + dy * dy;
+      if (d2 > 1) continue;
+      const dz = Math.sqrt(1 - d2);
+      const u = Math.atan2(dx, dz) / 6.2832 + 0.5 + (opt.uOff || 0);
+      const v = dy * 0.5 + 0.5;
+      const col = texSample(tex, u, v);
+      const lum = (col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11) / 255;
+      const k = 0.35 + lum * 1.15;
+      const wh = Math.pow(lum, 3.0) * 165;
+      const limb = 1 + Math.pow(1 - dz, 3) * 0.4;
+      const cc = [
+        Math.min(255, (tint[0] * 255 * k + wh) * limb),
+        Math.min(255, (tint[1] * 255 * k + wh) * limb),
+        Math.min(255, (tint[2] * 255 * k + wh) * limb)
+      ];
+      const i = (y * SIZE + x) * 4;
+      d[i] = cc[0]; d[i + 1] = cc[1]; d[i + 2] = cc[2]; d[i + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+}
+
+// протуберанцы: петли и веерные выбросы
+function prominences(c, cx, cy, R, tint, seed, angOff) {
+  const rnd = mulberry32(seed + 21);
+  const core = mix(tint, [1, 0.9, 0.7], 0.5);
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  c.lineCap = 'round';
+
+  const arc = function (a0, span, h, w, alpha, col) {
+    const N = 28;
+    for (let i = 0; i < N; i++) {
+      const t0 = i / N, t1 = (i + 1) / N;
+      const A0 = a0 + span * (t0 - 0.5) + (angOff || 0), A1 = a0 + span * (t1 - 0.5) + (angOff || 0);
+      const r0 = R * (1 + h * Math.sin(Math.PI * t0));
+      const r1 = R * (1 + h * Math.sin(Math.PI * t1));
+      const x0 = cx + Math.cos(A0) * r0, y0 = cy + Math.sin(A0) * r0;
+      const x1 = cx + Math.cos(A1) * r1, y1 = cy + Math.sin(A1) * r1;
+      const mid = Math.sin(Math.PI * (t0 + t1) / 2);
+      c.strokeStyle = tc(col, alpha * (0.35 + 0.75 * mid));
+      c.lineWidth = w * (0.5 + 0.9 * mid);
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+    }
+  };
+
+  for (let i = 0; i < 3; i++) {
+    const a0 = rnd() * 6.2832;
+    const span = 0.22 + rnd() * 0.22;
+    const h = 0.07 + rnd() * 0.15;
+    const w = Math.max(1.2, R * 0.010);
+    arc(a0, span, h * 1.2, w * 2.6, 0.06, tint);
+    arc(a0, span, h, w, 0.55, core);
+  }
+
+  for (let s = 0; s < 2; s++) {
+    const a0 = rnd() * 6.2832 + (angOff || 0);
+    const n = 11 + Math.floor(rnd() * 6);
+    const baseLen = 0.20 + rnd() * 0.30;
+    for (let i = 0; i < n; i++) {
+      const da = (rnd() - 0.5) * 0.8;
+      const len = baseLen * (0.55 + rnd() * 1.0);
+      const curve = (rnd() - 0.5) * 0.4;
+      const N = 22;
+      for (let k = 0; k < N; k++) {
+        const t0 = k / N, t1 = (k + 1) / N;
+        const r0 = R * (1 + len * t0), r1 = R * (1 + len * t1);
+        const A0 = a0 + da + curve * Math.sin(Math.PI * t0);
+        const A1 = a0 + da + curve * Math.sin(Math.PI * t1);
+        const x0 = cx + Math.cos(A0) * r0, y0 = cy + Math.sin(A0) * r0;
+        const x1 = cx + Math.cos(A1) * r1, y1 = cy + Math.sin(A1) * r1;
+        c.strokeStyle = tc(tint, 0.45 * (1 - t0));
+        c.lineWidth = Math.max(1.2, R * 0.008) * (1 - t0 * 0.65);
+        c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      }
+    }
+    const bx = cx + Math.cos(a0) * R * 1.01, by = cy + Math.sin(a0) * R * 1.01;
+    const g = c.createRadialGradient(bx, by, 0, bx, by, R * 0.42);
+    g.addColorStop(0, tc(tint, 0.24));
+    g.addColorStop(1, tc(tint, 0));
+    c.fillStyle = g;
+    c.beginPath(); c.arc(bx, by, R * 0.42, 0, 6.2832); c.fill();
+
+    for (let i = 0; i < 3; i++) {
+      const fa = a0 + (rnd() - 0.5) * 0.3;
+      const fx = cx + Math.cos(fa) * R * 0.99, fy = cy + Math.sin(fa) * R * 0.99;
+      const fg = c.createRadialGradient(fx, fy, 0, fx, fy, R * 0.09);
+      fg.addColorStop(0, tc(core, 0.5));
+      fg.addColorStop(1, tc(core, 0));
+      c.fillStyle = fg;
+      c.beginPath(); c.arc(fx, fy, R * 0.09, 0, 6.2832); c.fill();
+    }
+  }
+  c.restore();
+}
+
+function starV2(c, opt) {
+  const cx = 256, cy = 256, R = opt.R, tint = opt.tint, seed = opt.seed;
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const g1 = c.createRadialGradient(cx, cy, R * 0.82, cx, cy, R * 2.2);
+  g1.addColorStop(0, tc(tint, 0.60));
+  g1.addColorStop(0.25, tc(tint, 0.30));
+  g1.addColorStop(0.6, tc(tint, 0.11));
+  g1.addColorStop(1, tc(tint, 0));
+  c.fillStyle = g1;
+  c.fillRect(0, 0, SIZE, SIZE);
+  const g2 = c.createRadialGradient(cx, cy, R * 0.90, cx, cy, R * 1.5);
+  g2.addColorStop(0, tc(tint, 0.38));
+  g2.addColorStop(0.5, tc(tint, 0.16));
+  g2.addColorStop(1, tc(tint, 0));
+  c.fillStyle = g2;
+  c.fillRect(0, 0, SIZE, SIZE);
+  c.restore();
+
+  const off = document.createElement('canvas');
+  off.width = off.height = SIZE;
+  const oc = off.getContext('2d');
+  starBody(oc, opt);
+  featherCanvas(oc, cx, cy, R, R * 0.022);
+  c.drawImage(off, 0, 0);
+
+  // мягкий блум поверх лимба
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const g3 = c.createRadialGradient(cx, cy, R * 0.94, cx, cy, R * 1.38);
+  g3.addColorStop(0, tc(tint, 0));
+  g3.addColorStop(0.35, tc(tint, 0.22));
+  g3.addColorStop(1, tc(tint, 0));
+  c.fillStyle = g3;
+  c.beginPath(); c.arc(cx, cy, R * 1.38, 0, 6.2832); c.fill();
+  c.restore();
+
+  if (!opt.noProm) prominences(c, cx, cy, R, tint, seed, opt.angOff || 0);}
+
+function add(key, draw) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = SIZE;
+  const c = cv.getContext('2d');
+  draw(c);
+  ASSETS[key] = cv.toDataURL('image/png');
+  grid.appendChild(cv);
+}
+
+(async function () {
+  const base = '..';
+  const [mercury, moon, mars, sun, ice2, ice3, oceanTile, landTile, sandTile, jupiterTex, saturnTex, cloudsTex, earthTex] = await Promise.all([
+    load(base + '/planets/textures/mercury.jpg'),
+    load(base + '/planets/textures/moon.jpg'),
+    load(base + '/planets/textures/mars.jpg'),
+    load(base + '/stars/sun.jpg'),
+    load(base + '/planets/ai-tiles/tiles/ice2.png'),
+    load(base + '/planets/ai-tiles/tiles/ice3.png'),
+    load(base + '/planets/ai-tiles/tiles/ocean.png'),
+    load(base + '/planets/ai-tiles/tiles/land.png'),
+    load(base + '/planets/ai-tiles/tiles/sand.png'),
+    load(base + '/planets/textures/jupiter.jpg'),
+    load(base + '/planets/textures/saturn.jpg'),
+    load(base + '/planets/textures/earth-clouds.jpg'),
+    load(base + '/planets/textures/earth.jpg')
+  ]);
+  const T = {
+    mercury: texData(mercury, 512, 256),
+    moon: texData(moon, 512, 256),
+    mars: texData(mars, 512, 256),
+    sun: texData(sun, 512, 256),
+    ice2: texData(ice2, 512, 256),
+    ice3: texData(ice3, 512, 256),
+    ocean: texData(oceanTile, 512, 256),
+    land: texData(landTile, 512, 256),
+    sand: texData(sandTile, 512, 256),
+    jupiter: texData(jupiterTex, 512, 256),
+    saturn: texData(saturnTex, 512, 256),
+    clouds: texData(cloudsTex, 512, 256),
+    earth: texData(earthTex, 512, 256)
+  };
+
+  // ---------- планеты ----------
+  let RING_COLOR = 'rgba(228,208,168,';
+  function ringArc(c, cx, cy, R, back) {
+    c.save();
+    c.beginPath();
+    const rx = R * 1.85, ry = R * 0.48;
+    if (back) c.ellipse(cx, cy, rx, ry, -0.22, Math.PI, Math.PI * 2);
+    else c.ellipse(cx, cy, rx, ry, -0.22, 0, Math.PI);
+    c.strokeStyle = RING_COLOR + '0.55)';
+    c.lineWidth = R * 0.11;
+    c.stroke();
+    c.strokeStyle = RING_COLOR + '0.25)';
+    c.lineWidth = R * 0.03;
+    c.stroke();
+    c.restore();
+  }
+
+  function planet(key, seed, tint, texKind, extra) {
+    add(key, function (c) {
+      const R = extra.R || 146;
+      const off = document.createElement('canvas');
+      off.width = off.height = SIZE;
+      const oc = off.getContext('2d');
+      sphereTex(oc, Object.assign({
+        R: R, seed: seed, tint: tint, tex: T[texKind]
+      }, extra.sphere || {}));
+      if (extra.craters) craters(oc, 256, 256, R, seed + 11, extra.craters);
+      featherCanvas(oc, 256, 256, R, R * 0.035);
+      if (extra.ring) {
+        RING_COLOR = extra.ringColor || 'rgba(228,208,168,';
+        ringArc(c, 256, 256, R, true);
+      }
+      const hs = extra.haloStrength == null ? 0.22 : extra.haloStrength;
+      halo(c, 256, 256, R, extra.haloColor || [120, 160, 210], hs * 0.6, 0.17);
+      c.drawImage(off, 0, 0);
+      halo(c, 256, 256, R, extra.haloColor || [120, 160, 210], hs * 0.8, 0.10);
+      if (extra.ring) ringArc(c, 256, 256, R, false);
+    });
+  }
+
+  // ---------- серии по 24 для игры ----------
+  const params = new URLSearchParams(location.search);
+  const set = params.get('set') || 'metal';
+  const pad = n => (n < 10 ? '0' + n : '' + n);
+
+  const STARCFG = {
+    'white-dwarf': { R: 70, tint: [0.80, 0.89, 1.03], sizeVar: 0.12 },
+    'red-dwarf': { R: 112, tint: [1.03, 0.42, 0.30], sizeVar: 0.08 },
+    'yellow': { R: 150, tint: [1.05, 0.84, 0.52], sizeVar: 0.07 },
+    'orange-dwarf': { R: 116, tint: [1.05, 0.67, 0.33], sizeVar: 0.08 },
+    'giant': { R: 172, tint: [1.04, 0.46, 0.24], sizeVar: 0.07 },
+    'subgiant': { R: 144, tint: [1.04, 0.86, 0.56], sizeVar: 0.07 },
+    'supergiant': { R: 186, tint: [0.52, 0.79, 1.03], sizeVar: 0.06 },
+    'hypergiant': { R: 194, tint: [0.80, 0.60, 1.04], sizeVar: 0.06 }
+  };
+
+  const GAS_RAMPS = [
+    { tint: [1.00, 0.80, 0.62], rim: [255, 214, 160], ring: 'rgba(236,210,165,' },
+    { tint: [0.94, 0.90, 0.80], rim: [245, 235, 210], ring: 'rgba(230,220,195,' },
+    { tint: [0.70, 0.92, 1.02], rim: [190, 230, 250], ring: 'rgba(200,230,250,' },
+    { tint: [1.02, 0.72, 0.68], rim: [255, 200, 190], ring: 'rgba(250,205,195,' },
+    { tint: [0.90, 0.84, 1.05], rim: [215, 205, 250], ring: 'rgba(220,210,250,' },
+    { tint: [0.92, 0.96, 0.72], rim: [235, 240, 195], ring: 'rgba(230,235,200,' },
+    { tint: [1.05, 0.78, 0.62], rim: [250, 210, 170], ring: 'rgba(240,205,170,' },
+    { tint: [0.78, 0.94, 0.86], rim: [205, 240, 225], ring: 'rgba(205,240,225,' }
+  ];
+  const SOLID_PALS = [
+    { tint: [1.05, 0.78, 0.66], rim: [255, 190, 150] },
+    { tint: [1.02, 0.92, 0.70], rim: [255, 236, 180] },
+    { tint: [1.02, 1.00, 0.62], rim: [255, 252, 190] },
+    { tint: [0.88, 0.92, 1.00], rim: [210, 220, 235] },
+    { tint: [1.02, 0.74, 0.66], rim: [255, 200, 165] },
+    { tint: [0.74, 0.88, 1.04], rim: [190, 230, 255] },
+    { tint: [0.90, 0.80, 1.06], rim: [225, 210, 250] },
+    { tint: [0.80, 0.98, 0.94], rim: [195, 245, 235] }
+  ];
+
+  if (set === 'metal') {
+    for (let i = 1; i <= 24; i++) {
+      const steel = i % 2 === 0;
+      planet('metal-' + pad(i), 6100 + i * 37, steel ? [0.80, 0.88, 0.99] : [0.93, 0.96, 1.01], 'mercury', {
+        R: 140 + (i % 4) * 3,
+        sphere: { spec: steel ? 0.62 : 0.42, contrast: steel ? 2.0 : 1.8, ambient: steel ? 0.10 : 0.12,
+          falloff: 1.5, veins: true, veinColor: steel ? [196, 204, 220] : [176, 128, 80],
+          rimColor: [150, 170, 202], rimStrength: 0.08 },
+        tint2: [115, 142, 186], haloColor: [142, 168, 208], haloStrength: 0.14
+      });
+    }
+  } else if (set === 'airless') {
+    for (let i = 1; i <= 24; i++) {
+      planet('airless-' + pad(i), 6200 + i * 41, i % 2 ? [0.96, 0.94, 0.91] : [0.80, 0.79, 0.79], i % 3 === 0 ? 'moon' : 'mercury', {
+        R: 138 + (i % 5) * 4,
+        craters: 28 + (i * 7) % 26,
+        sphere: { ambient: 0.25, rimColor: [135, 145, 170], rimStrength: 0.10, contrast: 1.2 },
+        tint2: [118, 120, 132], haloColor: [120, 138, 168], haloStrength: 0.08
+      });
+    }
+  } else if (set === 'lava') {
+    for (let i = 1; i <= 24; i++) {
+      planet('lava-' + pad(i), 6400 + i * 43, i % 2 ? [1.05, 0.86, 0.78] : [1.08, 0.80, 0.70], 'mars', {
+        R: 140 + (i % 4) * 4,
+        sphere: { lava: true, contrast: i % 2 ? 1.25 : 1.5, ambient: 0.13, falloff: 1.35,
+          rimColor: [210, 95, 45], rimStrength: 0.13 },
+        tint2: [225, 115, 65], haloColor: [235, 105, 50], haloStrength: 0.30
+      });
+    }
+  } else if (STARCFG[set]) {
+    const cfg = STARCFG[set];
+    for (let i = 1; i <= 24; i++) {
+      const seed = 7000 + i * 53 + set.length * 17;
+      const k = 1 + ((i % 5) - 2) * cfg.sizeVar * 0.3;
+      const tt = cfg.tint.map(v => v * (0.96 + (i % 3) * 0.03));
+      const R = cfg.R * k;
+      add(set + '-' + pad(i), function (c) {
+        starV2(c, { R: R, tint: tt, seed: seed, tex: T.sun });
+      });
+    }
+  } else if (set.indexOf('moon-') === 0) {
+    const kind = set.slice(5);
+    for (let i = 1; i <= 12; i++) {
+      const seed = 8000 + i * 59 + kind.length * 23;
+      let tex = 'mercury', tint = [0.95, 0.93, 0.90];
+      let sphere = { ambient: 0.25, contrast: 1.2, rimColor: [135, 145, 170], rimStrength: 0.10 };
+      let craters = 0;
+      let haloColor = [130, 145, 175], haloStrength = 0.08;
+
+      if (kind === 'frozen') {
+        tex = 'ice2'; tint = [0.92, 0.99, 1.05];
+        sphere = { ice: true, contrast: 1.2, rimColor: [170, 210, 240], rimStrength: 0.25 };
+        haloColor = [150, 205, 245]; haloStrength = 0.18;
+      } else if (kind === 'ocean') {
+        tex = 'ocean'; tint = [0.90, 0.98, 1.05];
+        sphere = { contrast: 1.1, rimColor: [110, 170, 230], rimStrength: 0.22 };
+        haloColor = [110, 170, 230]; haloStrength = 0.18;
+      } else if (kind === 'continental') {
+        tex = 'land'; tint = [0.95, 1.00, 0.95];
+        sphere = { contrast: 1.1, rimColor: [120, 180, 220], rimStrength: 0.20 };
+        haloColor = [120, 180, 220]; haloStrength = 0.16;
+      } else if (kind === 'lava') {
+        tex = 'mars'; tint = [1.05, 0.84, 0.76];
+        sphere = { lava: true, contrast: 1.35, ambient: 0.14, rimColor: [210, 90, 45], rimStrength: 0.14 };
+        haloColor = [230, 105, 50]; haloStrength = 0.26;
+      } else {
+        craters = 18 + (i * 5) % 20;
+      }
+
+      planet('moon-' + kind + '-' + pad(i), seed, tint, tex, {
+        R: 150, craters: craters, sphere: sphere,
+        tint2: [120, 130, 150], haloColor: haloColor, haloStrength: haloStrength
+      });
+    }
+  } else if (['continental', 'ocean', 'desert', 'frozen', 'gas-giant', 'solid-giant'].indexOf(set) >= 0) {
+    for (let i = 1; i <= 24; i++) {
+      const seed = 9000 + i * 61 + set.length * 13;
+      let opt;
+      if (set === 'continental') {
+        opt = { tint: [1.0, 1.0, 1.0], tex: 'earth', R: 148 + (i % 4) * 3,
+          sphere: { contrast: 1.0, rimColor: [120, 180, 220], rimStrength: 0.22, cloudTex: T.clouds, cloudAlpha: 0.72 },
+          haloColor: [120, 180, 230], haloStrength: 0.22 };
+      } else if (set === 'ocean') {
+        opt = { tint: [0.62, 0.86, 1.10], tex: 'earth', R: 148 + (i % 3) * 4,
+          sphere: { contrast: 0.95, rimColor: [110, 175, 235], rimStrength: 0.24, cloudTex: T.clouds, cloudAlpha: 0.55 },
+          haloColor: [110, 175, 235], haloStrength: 0.24 };
+      } else if (set === 'desert') {
+        opt = { tint: [1.18, 0.96, 0.80], tex: 'mars', R: 146 + (i % 4) * 3,
+          sphere: { contrast: 1.15, rimColor: [220, 160, 120], rimStrength: 0.16 },
+          haloColor: [225, 150, 105], haloStrength: 0.18 };
+      } else if ($set === 'frozen') {
+        opt = { tint: [0.92, 0.99, 1.05], tex: i % 2 ? 'ice2' : 'ice3', R: 148 + (i % 3) * 4,
+          sphere: { ice: true, contrast: 1.2, rimColor: [170, 215, 250], rimStrength: 0.28 },
+          haloColor: [150, 205, 245], haloStrength: 0.28 };
+      } else if (set === 'gas-giant') {
+        const ramp = GAS_RAMPS[i % GAS_RAMPS.length];
+        opt = { tint: ramp.tint, tex: i % 2 ? 'jupiter' : 'saturn', R: 152 + (i % 3) * 3,
+          sphere: { contrast: 0.9, rimColor: ramp.rim, rimStrength: 0.18, ambient: 0.26 },
+          ring: i % 3 === 0, ringColor: ramp.ring,
+          haloColor: ramp.rim, haloStrength: 0.18 };
+      } else {
+        const pal = SOLID_PALS[i % SOLID_PALS.length];
+        opt = { tint: pal.tint, tex: i % 2 ? 'mercury' : 'mars', R: 144 + (i % 4) * 3,
+          sphere: { contrast: 1.45, rimColor: pal.rim, rimStrength: 0.14, ambient: 0.18 },
+          haloColor: pal.rim, haloStrength: 0.12 };
+      }
+      planet(set + '-' + pad(i), seed, opt.tint, opt.tex, opt);
+    }
+  }
+
+  if (location.search.includes('export')) {
+    document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+  }
+})();
+</script>
+</body>
+</html>

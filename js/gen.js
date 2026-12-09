@@ -333,9 +333,10 @@
       ocean:       ['water', 'hydrogen', 'oxygen', 'oil', 'salt'],
       metal:       ['iron', 'copper', 'aluminum', 'zinc', 'lead', 'tungsten', 'gold', 'silver', 'uranium'],
       gasGiant:    ['hydrogen', 'oxygen', 'sulfur'],
-      solidGiant:  ['iron', 'uranium', 'tungsten', 'titaniumOre', 'gold', 'silver']
+      solidGiant:  ['iron', 'uranium', 'tungsten', 'titaniumOre', 'gold', 'silver'],
+      frozen:      ['water', 'hydrogen', 'oxygen', 'iron', 'stone']
     };
-    const TYPE_KEYS = ['desert', 'continental', 'ocean', 'metal', 'gasGiant', 'solidGiant'];
+    const TYPE_KEYS = ['desert', 'continental', 'ocean', 'metal', 'gasGiant', 'solidGiant', 'frozen'];
 
     // ---------- Крупные спутники ----------
     const MOON_META = {
@@ -353,7 +354,8 @@
       let count = 0;
       if (hostType === 'gasGiant') {
         count = r.int(5);
-      } else if (hostType === 'continental' || hostType === 'ocean' || hostType === 'desert' || hostType === 'metal') {
+      } else if (hostType === 'continental' || hostType === 'ocean' || hostType === 'desert'
+        || hostType === 'metal' || hostType === 'frozen') {
         if (r.next() < 0.14) count = 1 + r.int(2);
       }
 
@@ -408,9 +410,9 @@
       const id = starIdx * 20 + index;
       if (planetCache.has(id)) return planetCache.get(id);
       const rndP = rngFor(seed, 'p', starIdx, index, isDwarf ? 'd' : 'p');
-      const typeCode = isDwarf ? (rndP.next() < 0.5 ? 3 : 0) : planetType[starPlanetStart[starIdx] + index];
-      const ptype = D.PLANET_TYPES[typeCode];
-      const tkey = TYPE_KEYS[typeCode];
+      let typeCode = isDwarf ? (rndP.next() < 0.5 ? 3 : 0) : planetType[starPlanetStart[starIdx] + index];
+      let ptype = D.PLANET_TYPES[typeCode];
+      let tkey = TYPE_KEYS[typeCode];
 
       const massBase = ptype.mass;
       let mass = Math.round(massBase[0] + rndP.next() * (massBase[1] - massBase[0]));
@@ -420,7 +422,7 @@
       // расстояние и температура: ближние планеты раскалены, дальние — ледяные
       const starInfo = D.STAR_CLASSES[starClass[starIdx]];
       const distance = 0.25 + index * 0.22 + rndP.next() * 0.08;
-      const greenhouse = { desert: 40, continental: 15, ocean: 30, metal: 0, gasGiant: 5, solidGiant: -10 }[tkey] || 0;
+      const greenhouse = { desert: 40, continental: 15, ocean: 30, metal: 0, gasGiant: 5, solidGiant: -10, frozen: -10 }[tkey] || 0;
       let temp = 278 * Math.pow(starInfo.lum, 0.25) / Math.sqrt(distance) - 273 + greenhouse;
       temp = Math.max(-230, Math.min(1200, Math.round(temp)));
 
@@ -429,6 +431,24 @@
       const deposits = {};
       const chosen = rndP.shuffle(pool.slice()).slice(0, Math.min(depositCount, pool.length));
       for (const key of chosen) deposits[key] = 0.25 + rndP.next() * 1.15;
+
+      // вода на поверхности: океаны — всегда, материки/пустыни — при залежах воды.
+      // Выше 100 °C вода уже не держится на поверхности.
+      const surfaceWater = temp <= 100 && (tkey === 'ocean'
+        || !!(deposits.water && (tkey === 'continental' || tkey === 'desert')));
+
+      // ледяной мир: водный мир, замёрзший ниже −60 °C
+      if (!isDwarf && surfaceWater && temp <= -60 && (tkey === 'ocean' || tkey === 'continental')) {
+        const frozenCode = D.PLANET_TYPES.findIndex(t => t.key === 'frozen');
+        if (frozenCode >= 0) {
+          typeCode = frozenCode;
+          ptype = D.PLANET_TYPES[frozenCode];
+          tkey = 'frozen';
+          // «много воды на поверхности»: вода должна быть и в залежах,
+          // иначе подлёдные сценарии биосферы не сработают
+          deposits.water = Math.max(deposits.water || 0, 0.8);
+        }
+      }
 
       const nameIdx = starIdx + 1;
       const sName = starName(seed, starIdx);
@@ -474,6 +494,7 @@
         typeName: isDwarf ? 'Карликовая планета' : ptype.name,
         name,
         mass, massLeft,
+        surfaceWater,
         distance, temperature: temp,
         tempMin: Math.round(temp - 12 - Math.abs(temp) * 0.04),
         tempMax: Math.round(temp + 12 + Math.abs(temp) * 0.04),

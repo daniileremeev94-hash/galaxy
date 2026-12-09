@@ -43,6 +43,8 @@
       return rocky ? DIR.airless : DIR.desert;
     }
 
+    if (key === 'frozen') return DIR.frozen;
+
     if (key === 'metal') {
       if (t >= HOT_LAVA + 180) return DIR.lava;
       if (t <= COLD_FROZEN - 10) return DIR.frozen;

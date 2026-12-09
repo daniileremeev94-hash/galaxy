@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Звёзды и газовые гиганты</title>
+<style>
+  html, body { margin: 0; background: #04050a; }
+  canvas { width: 128px; height: 128px; display: block; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 512;
+const grid = document.getElementById('grid');
+const ASSETS = {};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function rgb(r, g, b, a) { return 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (a == null ? 1 : a) + ')'; }
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function smooth(t) { return t * t * (3 - 2 * t); }
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = smooth(xf), v = smooth(yf);
+  return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) { s += a * noise2(x * f, y * f, seed + i * 17); f *= 2; a *= 0.5; }
+  return s;
+}
+
+function drawBackground(ctx, seed, tint) {
+  if (location.search.includes('alpha')) return;   // ?alpha — экспорт с прозрачным фоном
+  const r = mulberry32(seed);
+  const g = ctx.createRadialGradient(256, 220, 30, 256, 256, 380);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  for (let i = 0; i < 4; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 120 + r() * 200;
+    const ng = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.04 + r() * 0.04));
+    ng.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.strokeStyle = 'rgba(86,216,255,0.055)';
+  ctx.lineWidth = 1;
+  const hs = 44, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 12; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 170; i++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = 0.15 + r() * 0.75;
+    ctx.fillStyle = r() < 0.18 ? rgb(255, 220, 150, a) : rgb(200, 230, 255, a);
+    ctx.beginPath(); ctx.arc(x, y, 0.5 + r() * 1.4, 0, 6.2832); ctx.fill();
+  }
+}
+
+function sampleBilinear(data, w, h, x, y) {
+  x = ((x % w) + w) % w;
+  y = clamp(y, 0, h - 1);
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const x1 = (x0 + 1) % w, y1 = Math.min(h - 1, y0 + 1);
+  const fx = x - x0, fy = y - y0;
+  const i00 = (y0 * w + x0) * 4, i10 = (y0 * w + x1) * 4;
+  const i01 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4;
+  const out = [0, 0, 0, 0];
+  for (let c = 0; c < 4; c++) out[c] = lerp(lerp(data[i00 + c], data[i10 + c], fx), lerp(data[i01 + c], data[i11 + c], fx), fy);
+  return out;
+}
+
+function textureData(img) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, W, H);
+  return { data: ctx.getImageData(0, 0, W, H).data, w: W, h: H };
+}
+
+function drawStar(cv, sun, plasma, opt) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, opt.seed, opt.tint);
+  const td = textureData(sun);
+  const cx = 256, cy = 252, R = opt.radius;
+  const K = opt.exp || 1;
+  const T = [opt.tint[0] * 255 * K, opt.tint[1] * 255 * K, opt.tint[2] * 255 * K];
+  const rnd = mulberry32(opt.seed + 13);
+
+  // --- широкое свечение короны ---
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const halo1 = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 2.6);
+  halo1.addColorStop(0, rgb(T[0], T[1], T[2], 0.26));
+  halo1.addColorStop(0.30, rgb(T[0], T[1], T[2], 0.10));
+  halo1.addColorStop(1, rgb(T[0], T[1], T[2], 0));
+  ctx.fillStyle = halo1;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.restore();
+
+  // --- протуберанцы и выбросы: отдельный слой, потом размытие ---
+  const pl = document.createElement('canvas');
+  pl.width = SIZE; pl.height = SIZE;
+  const pctx = pl.getContext('2d');
+  pctx.globalCompositeOperation = 'lighter';
+
+  function plasmaArc(a0, a1, height, width, col, alpha) {
+    const mid = (a0 + a1) / 2;
+    const r0 = R * 0.985;
+    const x0 = cx + Math.cos(a0) * r0, y0 = cy + Math.sin(a0) * r0;
+    const x1 = cx + Math.cos(a1) * r0, y1 = cy + Math.sin(a1) * r0;
+    const rc = R * (1 + height * 1.55);
+    const xc = cx + Math.cos(mid) * rc, yc = cy + Math.sin(mid) * rc;
+    pctx.strokeStyle = rgb(col[0], col[1], col[2], alpha);
+    pctx.lineWidth = width;
+    pctx.lineCap = 'round';
+    pctx.beginPath();
+    pctx.moveTo(x0, y0);
+    pctx.quadraticCurveTo(xc, yc, x1, y1);
+    pctx.stroke();
+  }
+
+  // горячий цвет выбросов (ядро белее, края — цвет звезды)
+  const hotCol = [
+    clamp(lerp(T[0], 255, 0.55), 0, 255),
+    clamp(lerp(T[1], 250, 0.40), 0, 255),
+    clamp(lerp(T[2], 240, 0.30), 0, 255)
+  ];
+
+  const nLoops = 4 + Math.floor(rnd() * 3);
+  for (let i = 0; i < nLoops; i++) {
+    const base = rnd() * 6.2832;
+    const spread = 0.05 + rnd() * 0.15;
+    const h = 0.16 + rnd() * 0.42;
+    // широкий мягкий ореол
+    plasmaArc(base - spread, base + spread, h * 1.05, R * (0.12 + rnd() * 0.06), T, 0.15);
+    // яркая жила
+    plasmaArc(base - spread * 0.95, base + spread * 0.95, h * 0.97, R * 0.022, hotCol, 0.85);
+    // «ножки» у поверхности
+    for (const s of [-1, 1]) {
+      const aa = base + s * spread * 0.97;
+      const bx = cx + Math.cos(aa) * R * 0.99, by = cy + Math.sin(aa) * R * 0.99;
+      const g = pctx.createRadialGradient(bx, by, 0, bx, by, R * 0.05);
+      g.addColorStop(0, rgb(hotCol[0], hotCol[1], hotCol[2], 0.45));
+      g.addColorStop(1, rgb(hotCol[0], hotCol[1], hotCol[2], 0));
+      pctx.fillStyle = g;
+      pctx.beginPath(); pctx.arc(bx, by, R * 0.05, 0, 6.2832); pctx.fill();
+    }
+  }
+
+  // короткие струи-выбросы
+  const nJets = 3 + Math.floor(rnd() * 3);
+  for (let i = 0; i < nJets; i++) {
+    const a = rnd() * 6.2832;
+    const len = R * (1.02 + rnd() * 0.22);
+    const w0 = R * (0.020 + rnd() * 0.014);
+    const steps = 18;
+    for (let s = 0; s < steps; s++) {
+      const t = s / (steps - 1);
+      const rr = R * 0.99 + (len - R * 0.99) * t;
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr;
+      const w = w0 * (1 - t * 0.75);
+      const g = pctx.createRadialGradient(x, y, 0, x, y, w);
+      g.addColorStop(0, rgb(hotCol[0], hotCol[1], hotCol[2], 0.30 * (1 - t * 0.55)));
+      g.addColorStop(1, rgb(hotCol[0], hotCol[1], hotCol[2], 0));
+      pctx.fillStyle = g;
+      pctx.beginPath(); pctx.arc(x, y, w, 0, 6.2832); pctx.fill();
+    }
+  }
+
+  // отделившиеся сгустки плазмы
+  const nBlobs = 2 + Math.floor(rnd() * 3);
+  for (let i = 0; i < nBlobs; i++) {
+    const a = rnd() * 6.2832;
+    const rr = R * (1.18 + rnd() * 0.30);
+    const x = cx + Math.cos(a) * rr;
+    const y = cy + Math.sin(a) * rr;
+    const rad = R * (0.03 + rnd() * 0.04);
+    const g = pctx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, rgb(hotCol[0], hotCol[1], hotCol[2], 0.22));
+    g.addColorStop(1, rgb(T[0], T[1], T[2], 0));
+    pctx.fillStyle = g;
+    pctx.beginPath(); pctx.arc(x, y, rad, 0, 6.2832); pctx.fill();
+  }
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.filter = 'blur(4px)';
+  ctx.drawImage(pl, 0, 0);
+  ctx.restore();
+
+  // --- диск звезды ---
+  const D = Math.ceil(R * 2) + 2;
+  const tmp = document.createElement('canvas');
+  tmp.width = D; tmp.height = D;
+  const octx = tmp.getContext('2d');
+  const out = octx.createImageData(D, D);
+  const p = out.data;
+  const cosR = Math.cos(opt.rot), sinR = Math.sin(opt.rot);
+
+  for (let y = 0; y < D; y++) {
+    for (let x = 0; x < D; x++) {
+      const nx = (x - D / 2) / R, ny = (y - D / 2) / R;
+      const d2 = nx * nx + ny * ny;
+      if (d2 > 1) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - d2));
+      const rx = nx * cosR + nz * sinR;
+      const rz = -nx * sinR + nz * cosR;
+      const lon = Math.atan2(rx, rz);
+      const lat = Math.asin(clamp(ny, -1, 1));
+      const u = (lon / (Math.PI * 2) + 0.5) * td.w;
+      const v = (0.5 - lat / Math.PI) * td.h;
+      const c = sampleBilinear(td.data, td.w, td.h, u, v);
+      let lum = (c[0] * .299 + c[1] * .587 + c[2] * .114) / 255;
+      // грануляция: контраст и мелкая рябь
+      lum = clamp(lum * 1.15 + 0.06 * (noise2(x * 0.35, y * 0.35, opt.seed) - 0.5), 0, 1);
+
+      let cr = T[0] * (0.40 + 0.74 * lum);
+      let cg = T[1] * (0.40 + 0.74 * lum);
+      let cb = T[2] * (0.40 + 0.74 * lum);
+
+      const hot = Math.pow(lum, 2.2) * 0.42 * (opt.hot == null ? 1 : opt.hot);
+      cr = lerp(cr, 255, hot * 0.38); cg = lerp(cg, 252, hot * 0.34); cb = lerp(cb, 242, hot * 0.30);
+
+      // яркий лимб: звезда «светится» по краю
+      const edge = Math.pow(1 - nz, 1.6);
+      cr *= (0.92 + 0.55 * edge);
+      cg *= (0.92 + 0.50 * edge);
+      cb *= (0.92 + 0.42 * edge);
+      const rimGlow = Math.pow(1 - nz, 5.0);
+      cr = lerp(cr, Math.min(255, T[0] * 1.55), rimGlow * 0.40);
+      cg = lerp(cg, Math.min(255, T[1] * 1.40), rimGlow * 0.36);
+      cb = lerp(cb, Math.min(255, T[2] * 1.25), rimGlow * 0.32);
+
+      const i = (y * D + x) * 4;
+      p[i] = clamp(cr, 0, 255); p[i + 1] = clamp(cg, 0, 255); p[i + 2] = clamp(cb, 0, 255); p[i + 3] = 255;
+    }
+  }
+  octx.putImageData(out, 0, 0);
+  ctx.drawImage(tmp, cx - R, cy - R);
+
+  // AI plasma overlay внутри диска
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, R - 2, 0, 6.2832); ctx.clip();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha = opt.plasmaAlpha;
+  ctx.translate(cx, cy);
+  ctx.rotate(opt.plasmaRot);
+  ctx.drawImage(plasma, 16, 0, 480, 480, -R, -R, R * 2, R * 2);
+  ctx.restore();
+
+  // --- свечение лимба и короны поверх диска ---
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.filter = 'blur(1.5px)';
+  ctx.strokeStyle = rgb(
+    clamp(lerp(T[0], 255, 0.5), 0, 255),
+    clamp(lerp(T[1], 250, 0.4), 0, 255),
+    clamp(lerp(T[2], 240, 0.3), 0, 255),
+    0.85);
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, R - 0.5, 0, 6.2832); ctx.stroke();
+
+  ctx.filter = 'blur(10px)';
+  ctx.strokeStyle = rgb(T[0], T[1], T[2], 0.55);
+  ctx.lineWidth = 16;
+  ctx.beginPath(); ctx.arc(cx, cy, R + 1, 0, 6.2832); ctx.stroke();
+
+  ctx.filter = 'blur(28px)';
+  ctx.strokeStyle = rgb(T[0], T[1], T[2], 0.30);
+  ctx.lineWidth = 40;
+  ctx.beginPath(); ctx.arc(cx, cy, R + 6, 0, 6.2832); ctx.stroke();
+  ctx.restore();
+
+  // финальный мягкий bloom на весь кадр
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const bloom = ctx.createRadialGradient(cx, cy, R * 0.98, cx, cy, R * 1.9);
+  bloom.addColorStop(0, rgb(T[0], T[1], T[2], 0.15));
+  bloom.addColorStop(0.45, rgb(T[0], T[1], T[2], 0.06));
+  bloom.addColorStop(1, rgb(T[0], T[1], T[2], 0));
+  ctx.fillStyle = bloom;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.restore();
+}
+
+function makeGasMap(assets, variant) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const p = img.data;
+  const seed = 9900 + variant * 101;
+  const palettes = [
+    [1.05, 0.95, 0.80], [1.10, 1.00, 0.90], [0.70, 0.95, 1.05],
+    [1.00, 0.80, 0.55], [0.90, 0.80, 1.10], [1.00, 0.70, 0.50]
+  ];
+  const pal = palettes[variant % 6];
+  const base = assets.jupiter;
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const warpU = u + 0.06 * (fbm(u * 3 + 10, v * 3 + 10, seed, 3) - 0.5);
+      const warpV = v + 0.06 * (fbm(u * 3 + 20, v * 3 + 20, seed + 7, 3) - 0.5);
+      const b = sampleBilinear(base, 1024, 512, warpU * 1024, warpV * 512);
+      const g = sampleBilinear(assets.gasTile, 512, 512, (warpU * 2 + variant * 0.13) % 1 * 512, (warpV * 2 + variant * 0.07) % 1 * 512);
+      let r = b[0] * 0.55 + g[0] * 0.45;
+      let gg = b[1] * 0.55 + g[1] * 0.45;
+      let bb = b[2] * 0.55 + g[2] * 0.45;
+      // band contrast
+      const lum = (r * .299 + gg * .587 + bb * .114) / 255;
+      r = lerp(r, (lum > 0.5 ? 240 : 90), 0.12);
+      gg = lerp(gg, (lum > 0.5 ? 230 : 85), 0.12);
+      bb = lerp(bb, (lum > 0.5 ? 210 : 75), 0.12);
+      r *= pal[0]; gg *= pal[1]; bb *= pal[2];
+      const i = (y * W + x) * 4;
+      p[i] = clamp(r, 0, 255); p[i + 1] = clamp(gg, 0, 255); p[i + 2] = clamp(bb, 0, 255); p[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { data: p, w: W, h: H };
+}
+
+function drawSphere(cv, map, opt) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, opt.seed, opt.tint);
+  const td = map;
+  const cx = 256, cy = 252, R = 155;
+
+  // rings behind
+  if (opt.rings) drawRing(ctx, cx, cy, R, opt.ringColor, 0.35, Math.PI, Math.PI * 2);
+
+  const glow = ctx.createRadialGradient(cx, cy, R * 0.7, cx, cy, R * 1.7);
+  glow.addColorStop(0, rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0.12));
+  glow.addColorStop(1, rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  const D = R * 2 + 2;
+  const tmp = document.createElement('canvas');
+  tmp.width = D; tmp.height = D;
+  const octx = tmp.getContext('2d');
+  const out = octx.createImageData(D, D);
+  const p = out.data;
+  const Lx = -0.52, Ly = -0.60, Lz = 0.61;
+  const cosR = Math.cos(opt.rot), sinR = Math.sin(opt.rot);
+
+  for (let y = 0; y < D; y++) {
+    for (let x = 0; x < D; x++) {
+      const nx = (x - D / 2) / R, ny = (y - D / 2) / R;
+      const d2 = nx * nx + ny * ny;
+      if (d2 > 1) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - d2));
+      const rx = nx * cosR + nz * sinR;
+      const rz = -nx * sinR + nz * cosR;
+      const lon = Math.atan2(rx, rz);
+      const lat = Math.asin(clamp(ny, -1, 1));
+      const uu = ((lon / (Math.PI * 2) + 0.5 + (opt.uOff || 0)) % 1 + 1) % 1;
+      const u = uu * td.w;
+      const v = (0.5 - lat / Math.PI) * td.h;
+      const c = sampleBilinear(td.data, td.w, td.h, u, v);
+      let cr = c[0], cg = c[1], cb = c[2];
+      const ndl = clamp(nx * Lx + ny * Ly + nz * Lz, 0, 1);
+      const shade = 0.18 + 0.88 * Math.pow(ndl, 0.85);
+      cr *= shade; cg *= shade; cb *= shade;
+      const rim = Math.pow(1 - nz, 2.4) * opt.rimStrength;
+      cr = lerp(cr, opt.rim[0], rim); cg = lerp(cg, opt.rim[1], rim); cb = lerp(cb, opt.rim[2], rim);
+      const limb = Math.pow(nz, 0.35);
+      cr *= 0.45 + 0.55 * limb; cg *= 0.45 + 0.55 * limb; cb *= 0.45 + 0.55 * limb;
+      const i = (y * D + x) * 4;
+      p[i] = clamp(cr, 0, 255); p[i + 1] = clamp(cg, 0, 255); p[i + 2] = clamp(cb, 0, 255); p[i + 3] = 255;
+    }
+  }
+  octx.putImageData(out, 0, 0);
+  ctx.drawImage(tmp, cx - R, cy - R);
+
+  if (opt.rings) drawRing(ctx, cx, cy, R, opt.ringColor, 0.55, 0, Math.PI);
+
+  ctx.strokeStyle = rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0.28);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(cx, cy, R - 0.5, 0, 6.2832); ctx.stroke();
+}
+
+function drawRing(ctx, cx, cy, R, color, alpha, start, end) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.22);
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createLinearGradient(-R * 1.5, 0, R * 1.5, 0);
+  g.addColorStop(0, rgb(color[0], color[1], color[2], 0));
+  g.addColorStop(0.25, rgb(color[0], color[1], color[2], alpha * 0.5));
+  g.addColorStop(0.5, rgb(255, 250, 240, alpha));
+  g.addColorStop(0.75, rgb(color[0], color[1], color[2], alpha * 0.5));
+  g.addColorStop(1, rgb(color[0], color[1], color[2], 0));
+  ctx.strokeStyle = g;
+  ctx.lineWidth = R * 0.13;
+  ctx.beginPath(); ctx.ellipse(0, 0, R * 1.55, R * 0.40, 0, start, end); ctx.stroke();
+  ctx.restore();
+}
+
+function load(src) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const type = params.get('type') || 'star';
+
+  if (type === 'star') {
+    const sun = await load('../stars/sun.jpg');
+    const p1 = await load('../fix-tiles/star-plasma-1.png');
+    const p2 = await load('../fix-tiles/star-plasma-2.png');
+    const starType = params.get('star') || 'yellow';
+    const STARS = {
+      'red-dwarf': { tint: [1.00, 0.33, 0.20], radius: 140, rot: 0.2, rayShift: 0.1 },
+      'yellow': { tint: [1.00, 0.80, 0.42], radius: 160, rot: 0.5, rayShift: 0.0 },
+      'blue-giant': { tint: [0.40, 0.68, 1.00], radius: 180, rot: 0.3, rayShift: 0.2, exp: 0.86, hot: 0.42 },
+      'red-giant': { tint: [1.00, 0.28, 0.14], radius: 190, rot: 0.7, rayShift: 0.15 }
+    };
+    const cfg = STARS[starType];
+    // каждый экземпляр чуть другого оттенка и температуры
+    const SHIFTS = [
+      [1.00, 1.00, 1.00],
+      [1.14, 0.95, 0.82],
+      [0.86, 1.03, 1.16],
+      [1.22, 0.90, 0.74],
+      [0.80, 0.98, 1.20],
+      [0.95, 1.10, 0.92]
+    ];
+    const from = +(params.get('from') || 0);
+    const to = +(params.get('to') || 6);
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const sh = SHIFTS[i % SHIFTS.length];
+      let tint = [
+        clamp(cfg.tint[0] * sh[0], 0, 1),
+        clamp(cfg.tint[1] * sh[1], 0, 1),
+        clamp(cfg.tint[2] * sh[2], 0, 1)
+      ];
+      if (starType === 'blue-giant') {
+        tint[0] = Math.min(tint[0], tint[2] * 0.78);
+        tint[1] = Math.min(tint[1], tint[2] * 0.93);
+      }
+      drawStar(cv, sun, i % 2 ? p1 : p2, {
+        seed: 9000 + i * 17,
+        tint: tint,
+        exp: cfg.exp || 1,
+        hot: cfg.hot,
+
+        radius: cfg.radius * (0.88 + (i % 7) * 0.035),
+        rot: cfg.rot + i * 0.45,
+        rayShift: cfg.rayShift + i * 0.08,
+        plasmaAlpha: 0.08 + (i % 4) * 0.05,
+        plasmaRot: i * 0.7
+      });
+      ASSETS[starType + '-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  } else {
+    const jup = await load('../planets/textures/jupiter.jpg');
+    const gasTile = await load('../fix-tiles/gas-bands-2.png');
+    const jd = textureData(jup);
+    const gt = (function () {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(gasTile, 16, 0, 480, 480, 0, 0, 512, 512);
+      return ctx.getImageData(0, 0, 512, 512).data;
+    })();
+    const assets = { jupiter: jd.data, gasTile: gt };
+    const palettes = [
+      [1.05, 0.95, 0.80], [1.10, 1.00, 0.90], [0.70, 0.95, 1.05],
+      [1.00, 0.80, 0.55], [0.90, 0.80, 1.10], [1.00, 0.70, 0.50]
+    ];
+    for (let i = 0; i < 6; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const map = makeGasMap(assets, i);
+      drawSphere(cv, map, {
+        seed: 9300 + i * 23,
+        tint: [230, 175, 110],
+        rim: [255, 220, 180],
+        rimStrength: 0.34,
+        rot: 0.4 + i * 0.55,
+        uOff: (i * 0.13) % 1,
+        rings: i % 2 === 0,
+        ringColor: palettes[i].map(v => Math.round(v * 200))
+      });
+      ASSETS['gas-giant-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  }
+
+  if (location.search.includes('export')) {
+    document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+  }
+})();
+</script>
+</body>
+</html>
+

@@ -108,14 +108,20 @@ function checkPlanet(p, star) {
     }
   }
 
-  // 7. биосфера: только твёрдые миры, потолки путей, детерминизм
+  // 7. биосфера: металл и твёрдые гиганты безжизненны,
+  //    газовые гиганты — только вирусы, случайные миры — до 6 уровня
   const bio = BIO.forPlanet(p, SEED);
   bump(stats.byBio, bio.alive ? bio.originName : 'нет жизни');
   if (bio.alive) stats.withLife++;
-  if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant') {
-    if (bio.alive) bad(`жизнь на гиганте: ${p.name}`);
+  if (p.typeKey === 'solidGiant' || p.typeKey === 'metal') {
+    if (bio.alive) bad(`жизнь на ${p.typeName}: ${p.name}`);
+  } else if (p.typeKey === 'gasGiant') {
+    if (bio.alive) {
+      if (bio.origin !== 'virus') bad(`на газовом гиганте не вирус: ${p.name} (${bio.origin})`);
+      if (bio.stage > 2) bad(`вирусная жизнь выше 2 на газовом гиганте: ${p.name}`);
+    }
   } else {
-    if (bio.stage > 5) bad(`случайная планета выше 5 уровня: ${p.name} ${bio.stage}`);
+    if (bio.stage > 6) bad(`случайная планета выше 6 уровня: ${p.name} ${bio.stage}`);
     if (bio.origin === 'virus' && bio.stage > 2) bad(`вирусная жизнь выше 2: ${p.name}`);
     if ((bio.origin === 'ice' || bio.origin === 'thaw') && p.temperature > -20) {
       bad(`подлёдная жизнь при ${p.temperature} °C: ${p.name}`);
@@ -123,6 +129,26 @@ function checkPlanet(p, star) {
     if (bio.origin === 'wreck') bad(`крушение корабля как зарождение на случайной планете: ${p.name}`);
     const again = BIO.forPlanet(p, SEED);
     if (JSON.stringify(again) !== JSON.stringify(bio)) bad(`биосфера недетерминирована: ${p.name}`);
+  }
+
+  // 8. подземный океан: отдельный слой, может жить параллельно с поверхностью
+  const sub = BIO.forSubsurface(p, SEED);
+  if (sub) {
+    if (p.typeKey === 'gasGiant' || p.typeKey === 'solidGiant' || p.typeKey === 'metal') {
+      bad(`подземный океан на ${p.typeName}: ${p.name}`);
+    }
+    if (sub.layer !== 'subsurface') bad(`у подземной жизни неверный слой: ${p.name}`);
+    if (sub.stage < 1 || sub.stage > 6) bad(`подземная жизнь вне 1..6: ${p.name} ${sub.stage}`);
+    if (!sub.civilizable) bad(`подземная биосфера не помечена как civilizable: ${p.name}`);
+    const againSub = BIO.forSubsurface(p, SEED);
+    if (JSON.stringify(againSub) !== JSON.stringify(sub)) bad(`подземная биосфера недетерминирована: ${p.name}`);
+  }
+
+  // 9. ледяной мир: вода на поверхности и температура ниже −60 °C
+  if (p.typeKey === 'frozen') {
+    if (p.temperature > -60) bad(`ледяной мир при ${p.temperature} °C: ${p.name}`);
+    if (!p.surfaceWater) bad(`ледяной мир без воды на поверхности: ${p.name}`);
+    if (art !== 'frozen') bad(`ледяной мир нарисован как ${art}: ${p.name}`);
   }
 }
 

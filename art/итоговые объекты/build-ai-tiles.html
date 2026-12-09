@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>AI-тайлы: материки, океан, пустыня</title>
+<style>
+  html, body { margin: 0; background: #04050a; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+  canvas { width: 128px; height: 128px; display: block; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 512;
+const grid = document.getElementById('grid');
+const ASSETS = {};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+function rgb(r, g, b, a) { return 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (a == null ? 1 : a) + ')'; }
+
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function smooth(t) { return t * t * (3 - 2 * t); }
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = smooth(xf), v = smooth(yf);
+  return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) { s += a * noise2(x * f, y * f, seed + i * 17); f *= 2; a *= 0.5; }
+  return s;
+}
+function ridgedNoise(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) {
+    let n = noise2(x * f, y * f, seed + i * 37);
+    n = 1 - Math.abs(n * 2 - 1);
+    s += n * a; f *= 2; a *= 0.5;
+  }
+  return s;
+}
+
+function drawBackground(ctx, seed, tint) {
+  if (location.search.includes('alpha')) return;   // ?alpha — экспорт с прозрачным фоном
+  const r = mulberry32(seed);
+  const g = ctx.createRadialGradient(256, 220, 30, 256, 256, 380);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  for (let i = 0; i < 4; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 120 + r() * 200;
+    const ng = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.04 + r() * 0.04));
+    ng.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.strokeStyle = 'rgba(86,216,255,0.055)';
+  ctx.lineWidth = 1;
+  const hs = 44, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 12; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 170; i++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = 0.15 + r() * 0.75;
+    ctx.fillStyle = r() < 0.18 ? rgb(255, 220, 150, a) : rgb(200, 230, 255, a);
+    ctx.beginPath(); ctx.arc(x, y, 0.5 + r() * 1.4, 0, 6.2832); ctx.fill();
+  }
+}
+
+function sampleBilinear(data, w, h, x, y) {
+  x = ((x % w) + w) % w;
+  y = clamp(y, 0, h - 1);
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const x1 = (x0 + 1) % w, y1 = Math.min(h - 1, y0 + 1);
+  const fx = x - x0, fy = y - y0;
+  const i00 = (y0 * w + x0) * 4, i10 = (y0 * w + x1) * 4;
+  const i01 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4;
+  const out = [0, 0, 0, 0];
+  for (let c = 0; c < 4; c++) out[c] = lerp(lerp(data[i00 + c], data[i10 + c], fx), lerp(data[i01 + c], data[i11 + c], fx), fy);
+  return out;
+}
+
+function sampleTile(data, u, v) {
+  u = u % 2; if (u < 0) u += 2; if (u > 1) u = 2 - u;
+  v = v % 2; if (v < 0) v += 2; if (v > 1) v = 2 - v;
+  return sampleBilinear(data, 512, 512, u * 511, v * 511);
+}
+
+function makeDetail(img, crop, base, flatten) {
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, crop.x, crop.y, crop.s, crop.s, 0, 0, S, S);
+  if (flatten) {
+    const blur = document.createElement('canvas');
+    blur.width = S; blur.height = S;
+    const bctx = blur.getContext('2d');
+    bctx.filter = 'blur(22px)';
+    bctx.drawImage(c, 0, 0);
+    const br = bctx.getImageData(0, 0, S, S).data;
+    const bd = ctx.getImageData(0, 0, S, S);
+    const p = bd.data;
+    for (let i = 0; i < p.length; i += 4) {
+      p[i] = clamp(base[0] + (p[i] - br[i]) * 1.35, 0, 255);
+      p[i + 1] = clamp(base[1] + (p[i + 1] - br[i + 1]) * 1.35, 0, 255);
+      p[i + 2] = clamp(base[2] + (p[i + 2] - br[i + 2]) * 1.35, 0, 255);
+    }
+    ctx.putImageData(bd, 0, 0);
+  }
+  return ctx.getImageData(0, 0, S, S).data;
+}
+
+function makeCloudData(img) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, W, H);
+  return ctx.getImageData(0, 0, W, H).data;
+}
+
+function makeMap(type, assets, variant) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const p = img.data;
+  const seed = 7000 + variant * 131;
+
+  let heights = null;
+  if (type === 'desert') {
+    heights = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const u = x / W, v = y / H;
+        const m = sampleBilinear(assets.mars, 1024, 512, u * 1024, v * 512);
+        const lum = (m[0] * .299 + m[1] * .587 + m[2] * .114) / 255;
+        heights[y * W + x] = lum * 0.70 + ridgedNoise(u * 7 + 30, v * 10 + 30, seed + 200, 5) * 0.30;
+      }
+    }
+  }
+
+  const oceanOff = (variant * 0.13) % 1;
+  const landOff = (variant * 0.21) % 1;
+  const cloudOff = (variant * 0.17) % 1;
+
+  // поле высот для океанов/материков + порог по заданной доле суши
+  let hfield = null;
+  let thresh = 0.5;
+  if (type !== 'desert') {
+    hfield = new Float32Array(W * H);
+    const bins = new Int32Array(256);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const u = x / W, v = y / H;
+        const h = fbm(u * 3.6 + 10, v * 3.6 + 10, seed, 5);
+        hfield[y * W + x] = h;
+        bins[Math.max(0, Math.min(255, Math.floor(h * 255)))]++;
+      }
+    }
+    const target = type === 'ocean'
+      ? 0.006 + (variant % 6) * 0.003     // 0,6-2,1 % суши
+      : 0.30 + (variant % 6) * 0.05;      // 30-55 % суши
+    let acc = 0;
+    const want = W * H * target;
+    for (let i = 255; i >= 0; i--) {
+      acc += bins[i];
+      if (acc >= want) { thresh = i / 255; break; }
+    }
+  }
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      let r, g, b;
+
+      if (type === 'desert') {
+        const m = sampleBilinear(assets.mars, 1024, 512, u * 1024, v * 512);
+        const s = sampleTile(assets.sand, u * 7 + landOff, v * 3.5 + oceanOff);
+        r = m[0] * 0.78 + s[0] * 0.22;
+        g = m[1] * 0.78 + s[1] * 0.22;
+        b = m[2] * 0.78 + s[2] * 0.22;
+
+        const h = heights[y * W + x];
+        const hL = heights[y * W + ((x - 1 + W) % W)];
+        const hR = heights[y * W + ((x + 1) % W)];
+        const hU = heights[((y - 1 + H) % H) * W + x];
+        const hD = heights[((y + 1) % H) * W + x];
+        const dx = (hR - hL) * 11;
+        const dy = (hD - hU) * 11;
+        const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+        const nx = -dx * inv, ny = -dy * inv, nz = inv;
+        const ndl = clamp(nx * (-0.50) + ny * (-0.60) + nz * 0.62, 0, 1);
+        const shade = 0.22 + 1.15 * Math.pow(ndl, 0.8);
+        r *= shade; g *= shade; b *= shade;
+
+        const dark = (1 - smoothstep(0.08, 0.25, h)) * 0.45;
+        r = lerp(r, 45, dark); g = lerp(g, 35, dark); b = lerp(b, 35, dark);
+
+        const cap = smoothstep(0.84, 0.96, Math.abs((v - 0.5) * 2));
+        r = lerp(r, 235, cap * 0.75); g = lerp(g, 235, cap * 0.75); b = lerp(b, 230, cap * 0.75);
+      } else {
+        const h = hfield[y * W + x];
+        const land = h > thresh;
+        if (land) {
+          const t = sampleTile(assets.land, u * 7 + landOff, v * 3.5 + oceanOff);
+          const t2 = clamp((h - thresh) / Math.max(0.12, 1 - thresh), 0, 1);
+          const br = 70 + 55 * t2, bg = 112 + 18 * t2, bb = 58 + 8 * t2;
+          r = br * 0.55 + t[0] * 0.45;
+          g = bg * 0.55 + t[1] * 0.45;
+          b = bb * 0.55 + t[2] * 0.45;
+          const dry = fbm(u * 5 + 40, v * 5 + 40, seed + 11, 3);
+          if (dry > 0.58) {
+            const d = clamp((dry - 0.58) * 3, 0, 0.55);
+            r = lerp(r, 170, d); g = lerp(g, 130, d); b = lerp(b, 80, d);
+          }
+        } else {
+          const t = sampleTile(assets.ocean, u * 6 + oceanOff, v * 3 + landOff);
+          r = 22 * 0.58 + t[0] * 0.42;
+          g = 78 * 0.58 + t[1] * 0.42;
+          b = 138 * 0.58 + t[2] * 0.42;
+          const shallow = smoothstep(thresh - 0.07, thresh, h) * 0.7;
+          r = lerp(r, 40, shallow); g = lerp(g, 130, shallow); b = lerp(b, 175, shallow);
+        }
+        const cap = smoothstep(0.80, 0.95, Math.abs((v - 0.5) * 2));
+        r = lerp(r, 235, cap * 0.85); g = lerp(g, 242, cap * 0.85); b = lerp(b, 250, cap * 0.85);
+
+        if (assets.clouds) {
+          const cl = sampleBilinear(assets.clouds, W, H, (u * W + cloudOff * W) % W, v * H);
+          const lum = (cl[0] * .299 + cl[1] * .587 + cl[2] * .114) / 255;
+          const a = clamp((lum - 0.06) * (type === 'ocean' ? 1.9 : 1.6), 0, 0.88);
+          r = lerp(r, 250, a); g = lerp(g, 252, a); b = lerp(b, 255, a);
+        }
+      }
+
+      const i = (y * W + x) * 4;
+      p[i] = clamp(r, 0, 255); p[i + 1] = clamp(g, 0, 255); p[i + 2] = clamp(b, 0, 255); p[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+function drawCard(cv, map, opt) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, opt.seed, opt.tint);
+
+  const td = (function () {
+    const tctx = map.getContext('2d');
+    return { data: tctx.getImageData(0, 0, 1024, 512).data, w: 1024, h: 512 };
+  })();
+
+  const cx = 256, cy = 252, R = 168;
+  const glow = ctx.createRadialGradient(cx, cy, R * 0.7, cx, cy, R * 1.7);
+  glow.addColorStop(0, rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0.12));
+  glow.addColorStop(1, rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  const D = R * 2 + 2;
+  const tmp = document.createElement('canvas');
+  tmp.width = D; tmp.height = D;
+  const octx = tmp.getContext('2d');
+  const out = octx.createImageData(D, D);
+  const p = out.data;
+
+  const Lx = -0.52, Ly = -0.60, Lz = 0.61;
+  const cosR = Math.cos(opt.rot), sinR = Math.sin(opt.rot);
+
+  for (let y = 0; y < D; y++) {
+    for (let x = 0; x < D; x++) {
+      const nx = (x - D / 2) / R, ny = (y - D / 2) / R;
+      const d2 = nx * nx + ny * ny;
+      if (d2 > 1) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - d2));
+
+      const rx = nx * cosR + nz * sinR;
+      const rz = -nx * sinR + nz * cosR;
+      const lon = Math.atan2(rx, rz);
+      const lat = Math.asin(clamp(ny, -1, 1));
+      const uu = ((lon / (Math.PI * 2) + 0.5 + (opt.uOff || 0)) % 1 + 1) % 1;
+      const u = uu * td.w;
+      const v = (0.5 - lat / Math.PI) * td.h;
+      const c = sampleBilinear(td.data, td.w, td.h, u, v);
+
+      let cr = c[0], cg = c[1], cb = c[2];
+
+      const ndl = clamp(nx * Lx + ny * Ly + nz * Lz, 0, 1);
+      const shade = 0.18 + 0.85 * Math.pow(ndl, 0.85);
+      cr *= shade; cg *= shade; cb *= shade;
+
+      const rim = Math.pow(1 - nz, 2.4) * opt.rimStrength;
+      cr = lerp(cr, opt.rim[0], rim); cg = lerp(cg, opt.rim[1], rim); cb = lerp(cb, opt.rim[2], rim);
+
+      const limb = Math.pow(nz, 0.35);
+      cr *= 0.45 + 0.55 * limb; cg *= 0.45 + 0.55 * limb; cb *= 0.45 + 0.55 * limb;
+
+      const i = (y * D + x) * 4;
+      p[i] = clamp(cr, 0, 255); p[i + 1] = clamp(cg, 0, 255); p[i + 2] = clamp(cb, 0, 255); p[i + 3] = 255;
+    }
+  }
+  octx.putImageData(out, 0, 0);
+  ctx.drawImage(tmp, cx - R, cy - R);
+
+  ctx.strokeStyle = rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0.28);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(cx, cy, R - 0.5, 0, 6.2832); ctx.stroke();
+}
+
+function load(src) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const type = params.get('type') || 'continental';
+  const from = +(params.get('from') || 0);
+  const to = +(params.get('to') || 6);
+
+  const ocean = await load('../planets/ai-tiles/tiles/ocean.png');
+  const land = await load('../planets/ai-tiles/tiles/land.png');
+  const sand = await load('../planets/ai-tiles/tiles/sand.png');
+  const mars = await load('../planets/textures/mars.jpg');
+  const clouds = await load('../planets/textures/earth-clouds.jpg');
+
+  const assets = {
+    ocean: makeDetail(ocean, { x: 0, y: 250, s: 256 }, [22, 78, 138], true),
+    land: makeDetail(land, { x: 0, y: 250, s: 256 }, [70, 115, 60], true),
+    sand: makeDetail(sand, { x: 100, y: 100, s: 380 }, [198, 138, 82], true),
+    mars: (function () {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(mars, 0, 0, 1024, 512);
+      return ctx.getImageData(0, 0, 1024, 512).data;
+    })(),
+    clouds: makeCloudData(clouds)
+  };
+
+  const OPTS = {
+    continental: { tint: [80, 150, 220], rim: [150, 215, 255], rot: 0.4, rimStrength: 0.40 },
+    ocean: { tint: [60, 140, 220], rim: [130, 205, 255], rot: 0.2, rimStrength: 0.42 },
+    desert: { tint: [220, 120, 70], rim: [255, 185, 135], rot: 0.3, rimStrength: 0.32 }
+  };
+
+  const cfg = OPTS[type] || OPTS.continental;
+
+  for (let i = from; i < to; i++) {
+    const cv = document.createElement('canvas');
+    cv.width = SIZE; cv.height = SIZE;
+    grid.appendChild(cv);
+
+    const map = makeMap(type, assets, i);
+    drawCard(cv, map, {
+      seed: 8800 + i * 23,
+      tint: cfg.tint,
+      rim: cfg.rim,
+      rimStrength: cfg.rimStrength,
+      rot: cfg.rot + i * 0.55,
+      uOff: (i * 0.17) % 1
+    });
+    ASSETS[type + '-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+  }
+
+  if (location.search.includes('export')) {
+    document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+  }
+})();
+</script>
+</body>
+</html>

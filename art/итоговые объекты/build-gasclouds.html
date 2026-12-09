@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Газовые облака</title>
+<style>
+  html, body { margin: 0; background: #04050a; }
+  canvas { width: 128px; height: 128px; display: block; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 512;
+const grid = document.getElementById('grid');
+const ASSETS = {};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function rgb(r, g, b, a) { return 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (a == null ? 1 : a) + ')'; }
+
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < oct; i++) { s += a * noise2(x * f, y * f, seed + i * 17); norm += a; f *= 2.03; a *= 0.5; }
+  return s / norm;
+}
+
+// фон как у планет: градиент, туманность, гексагональная сетка, звёзды
+function drawBackground(ctx, seed, tint) {
+  if (location.search.includes('alpha')) return;   // ?alpha — экспорт с прозрачным фоном
+  const r = mulberry32(seed);
+  const g = ctx.createRadialGradient(256, 220, 30, 256, 256, 380);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  for (let i = 0; i < 4; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 120 + r() * 200;
+    const ng = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.04 + r() * 0.04));
+    ng.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.strokeStyle = 'rgba(86,216,255,0.055)';
+  ctx.lineWidth = 1;
+  const hs = 44, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 12; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 170; i++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = 0.15 + r() * 0.75;
+    ctx.fillStyle = r() < 0.18 ? rgb(255, 220, 150, a) : rgb(200, 230, 255, a);
+    ctx.beginPath(); ctx.arc(x, y, 0.5 + r() * 1.4, 0, 6.2832); ctx.fill();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Облако целиком строится из шума: крупные сгустки, доменное искажение,
+// мягкие края. Никаких штрихов и волокон — только плавная дымка.
+// ---------------------------------------------------------------------------
+function drawCloud(cv, color, seed) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, seed + 3, color);
+
+  const cx = 256, cy = 256;
+  const W = SIZE, H = SIZE;
+
+  const layer = document.createElement('canvas');
+  layer.width = W; layer.height = H;
+  const lctx = layer.getContext('2d');
+  const img = lctx.createImageData(W, H);
+  const d = img.data;
+
+  // вторичный оттенок — сдвиг тона, чтобы облако не было однотонным
+  const c2 = [
+    clamp(color[0] * 0.50 + 52, 0, 255),
+    clamp(color[1] * 0.50 + 58, 0, 255),
+    clamp(color[2] * 0.50 + 88, 0, 255)
+  ];
+
+  // Поле плотности считаем на грубой сетке (каждые 4 px) — это в 16 раз
+  // быстрее, а облако всё равно мягкое.
+  const STEP = 4;
+  const GW = Math.floor(W / STEP) + 2;
+  const GH = Math.floor(H / STEP) + 2;
+  const field = new Float32Array(GW * GH);
+  const lobeField = new Float32Array(GW * GH);
+  for (let gy = 0; gy < GH; gy++) {
+    for (let gx = 0; gx < GW; gx++) {
+      const x = gx * STEP, y = gy * STEP;
+      const q = fbm(x * 0.0042 + 11, y * 0.0042 + 7, seed + 5, 3);
+      const s = fbm(x * 0.0042 + 3.7, y * 0.0042 + 9.1, seed + 9, 3);
+      const wx = x + 92 * (q - 0.5);
+      const wy = y + 92 * (s - 0.5);
+      const n1 = fbm(wx * 0.0055, wy * 0.0055, seed + 21, 4);
+      const n2 = fbm(wx * 0.0110, wy * 0.0110, seed + 55, 3);
+      let dens = clamp((n1 * 0.86 + n2 * 0.14 - 0.30) * 2.05, 0, 1);
+      field[gy * GW + gx] = Math.pow(dens, 1.10);
+      lobeField[gy * GW + gx] = 0.78 + 0.50 * fbm(x * 0.0032, y * 0.0032, seed + 31, 2);
+    }
+  }
+  function sampleArr(arr, x, y) {
+    const fx = x / STEP, fy = y / STEP;
+    const x0 = Math.min(GW - 2, Math.floor(fx)), y0 = Math.min(GH - 2, Math.floor(fy));
+    const tx = fx - x0, ty = fy - y0;
+    const a = arr[y0 * GW + x0], b = arr[y0 * GW + x0 + 1];
+    const c = arr[(y0 + 1) * GW + x0], e = arr[(y0 + 1) * GW + x0 + 1];
+    return lerp(lerp(a, b, tx), lerp(c, e, tx), ty);
+  }
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const dx = (x - cx) / 256, dy = (y - cy) / 256;
+      const rr = Math.sqrt(dx * dx + dy * dy);
+
+      const dens = sampleArr(field, x, y);
+      const core = Math.exp(-(rr * rr) / 0.09) * 0.72;
+
+      const lobe = sampleArr(lobeField, x, y);
+      const edge = clamp((1.10 - rr * lobe) * 1.9, 0, 1);
+      const alpha = dens * edge * edge * (1 + core * 0.9);
+
+      if (alpha <= 0.002) continue;
+
+      const k = clamp(dens * 0.85 + core * 0.6, 0, 1);
+      let cr = lerp(c2[0], color[0], k);
+      let cg = lerp(c2[1], color[1], k);
+      let cb = lerp(c2[2], color[2], k);
+      cr = lerp(cr, 255, core * 0.28);
+      cg = lerp(cg, 252, core * 0.28);
+      cb = lerp(cb, 248, core * 0.30);
+
+      const i = (y * W + x) * 4;
+      d[i] = cr;
+      d[i + 1] = cg;
+      d[i + 2] = cb;
+      d[i + 3] = clamp(alpha * 252 * 1.30, 0, 255);
+    }
+  }
+  lctx.putImageData(img, 0, 0);
+
+  const finalCv = document.createElement('canvas');
+  finalCv.width = W; finalCv.height = H;
+  const fin = finalCv.getContext('2d');
+  fin.filter = 'blur(4px)';
+  fin.drawImage(layer, 0, 0);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(finalCv, 0, 0);
+  ctx.restore();
+}
+
+const GASES = [
+  { key: 'h2', name: 'H2', color: [186, 152, 255], seed: 201 },
+  { key: 'he', name: 'He', color: [255, 226, 158], seed: 202 },
+  { key: 'o2', name: 'O2', color: [140, 204, 255], seed: 203 },
+  { key: 'n2', name: 'N2', color: [150, 164, 250], seed: 204 },
+  { key: 'ch4', name: 'CH4', color: [104, 226, 192], seed: 205 },
+  { key: 'nh3', name: 'NH3', color: [150, 246, 176], seed: 206 }
+];
+
+const params = new URLSearchParams(location.search);
+const gasKey = params.get('gas') || 'h2';
+const from = +(params.get('from') || 0);
+const to = +(params.get('to') || 10);
+const gas = GASES.find(g => g.key === gasKey) || GASES[0];
+
+for (let i = from; i < to; i++) {
+  const cv = document.createElement('canvas');
+  cv.width = SIZE; cv.height = SIZE;
+  grid.appendChild(cv);
+  drawCloud(cv, gas.color, gas.seed + i * 137);
+  ASSETS[gas.key + '-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+}
+
+if (location.search.includes('export')) {
+  document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+}
+</script>
+</body>
+</html>

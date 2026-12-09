@@ -11,6 +11,7 @@
   const GEN = (typeof module === 'object' && module.exports) ? require('./gen.js') : root.GEN;
   const TRAVEL = (typeof module === 'object' && module.exports) ? require('./travel.js') : root.TRAVEL;
   const BIO = (typeof module === 'object' && module.exports) ? require('./biosphere.js') : root.BIOSPHERE;
+  const FAUNA = (typeof module === 'object' && module.exports) ? require('./fauna.js') : root.FAUNA;
   const CFG = D.CONFIG;
 
   const BOT_A = [
@@ -85,6 +86,9 @@
     state.player.res.money = 0;
     state.player.res.steel = 0;
 
+    // космическая фауна: 100 океанических миров и первые миграции
+    if (FAUNA) FAUNA.seed(state);
+
     return state;
   }
 
@@ -108,8 +112,18 @@
     state.bots = bots;
   }
 
+  // Родной мир: только материковый или океанический.
+  // Водные стартуют в океане, остальные — на материках.
+  function homePlanetForRace(race, planet) {
+    if (!planet || planet.isDwarf) return false;
+    const env = (race && race.env) || 'land';
+    if (planet.typeKey === 'ocean') return env === 'water';
+    if (planet.typeKey === 'continental') return env !== 'water';
+    return false;
+  }
+
   // ---------- Поиск свободной планеты ----------
-  function suitablePlanet(state, minHab, race) {
+  function suitablePlanet(state, minHab, race, homeOnly) {
     const g = state.galaxy;
     for (let attempt = 0; attempt < 4000; attempt++) {
       const starIdx = Math.floor(Math.random() * g.totalStars);
@@ -119,6 +133,7 @@
       if (p.hab < minHab) continue;
       if (state.owners.has(p.id)) continue;
       if (race && !habitableForRace(race, p)) continue;
+      if (homeOnly && race && !homePlanetForRace(race, p)) continue;
       return p;
     }
     return null;
@@ -164,9 +179,9 @@
 
   function seedOwners(state, opts) {
     opts = opts || {};
-    // стартовая колония игрока
+    // стартовая колония игрока — только материк или океан
     if (opts.playerHome !== false) {
-      const home = suitablePlanet(state, 0.15, state.player.race);
+      const home = suitablePlanet(state, 0.15, state.player.race, true);
       if (home) foundPlayerHome(state, home);
     }
     // колонии ботов
@@ -183,6 +198,7 @@
   // Основать родную колонию на выбранной планете (после выбора игрока)
   function foundPlayerHome(state, planet) {
     if (!planet || state.owners.has(planet.id)) return null;
+    if (!homePlanetForRace(state.player.race, planet)) return null;
     planet.hab = Math.max(planet.hab, 0.9);
     // гарантируем стартовые ресурсы в недрах
     const dep = { coal: 1.0, iron: 1.15, stone: 1.0, water: 1.15, wood: 0.9, copper: 0.8, oil: 0.7, aluminum: 0.7 };
@@ -287,6 +303,9 @@
   }
 
   function habitabilityWhy(race, planet) {
+    if (planet.typeKey === 'frozen') return 'Ледяной мир: нужно терраформирование';
+    if (planet.typeKey === 'metal') return 'Металлический мир: нужна колония под куполом';
+    if (planet.typeKey === 'gasGiant' || planet.typeKey === 'solidGiant') return 'Газовые и твёрдые гиганты непригодны для колонии';
     if (planet.temperature < HAB_TEMP_MIN || planet.temperature > HAB_TEMP_MAX) {
       return 'Температура ' + planet.temperature + ' °C — нужна ' + HAB_TEMP_MIN + '…' + HAB_TEMP_MAX + ' °C';
     }
@@ -430,6 +449,8 @@
       checkDay(state);
       left -= step;
     }
+    // фауна живёт медленнее экономики — обновляем раз за вызов
+    if (FAUNA) FAUNA.tick(state, hours);
   }
 
   // ---------- События флотов ----------
@@ -942,7 +963,8 @@
       advice: state.advice,
       scoreHistory: state.scoreHistory,
       stats: state.stats,
-      hexMined: state.hexMined
+      hexMined: state.hexMined,
+      fauna: state.fauna
     };
   }
 
@@ -973,8 +995,26 @@
     state.scoreHistory = save.scoreHistory || [];
     state.stats = save.stats || state.stats;
     state.hexMined = save.hexMined || {};
+    if (save.fauna) state.fauna = save.fauna;
     reindex(state);
     return state;
+  }
+
+  // ---------- космическая фауна ----------
+  function faunaAt(state, planetId) {
+    return FAUNA ? FAUNA.at(state, planetId) : null;
+  }
+
+  function faunaDescribe(state, planetId) {
+    return FAUNA ? FAUNA.describe(state, planetId) : '';
+  }
+
+  function faunaHuntOptions(state, planetId) {
+    return FAUNA ? FAUNA.huntOptions(state, planetId) : [];
+  }
+
+  function huntFauna(state, planetId, kind) {
+    return FAUNA ? FAUNA.hunt(state, planetId, kind) : { ok: false, why: 'Фауна не загружена' };
   }
 
   const API = {
@@ -987,7 +1027,8 @@
     playerColonies, scoreOf, playerStats, netRates, incomeRates,
     planetOf, starHexIndex, housingOf, totalJobs, storageCap,
     hasTech, fmt, pushLog, clamp, raceOf, colonizeFactor,
-    habitableForRace, habitabilityWhy, atmosphereOf
+    habitableForRace, habitabilityWhy, homePlanetForRace, atmosphereOf,
+    faunaAt, faunaDescribe, faunaHuntOptions, huntFauna
   };
 
   if (typeof module === 'object' && module.exports) module.exports = API;

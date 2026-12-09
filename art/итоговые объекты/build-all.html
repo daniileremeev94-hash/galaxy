@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Итоговые объекты</title>
+<style>
+  html, body { margin: 0; background: #04050a; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+  canvas { width: 128px; height: 128px; display: block; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 512;
+const grid = document.getElementById('grid');
+const ASSETS = {};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+function rgb(r, g, b, a) { return 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (a == null ? 1 : a) + ')'; }
+
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function smooth(t) { return t * t * (3 - 2 * t); }
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = smooth(xf), v = smooth(yf);
+  return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) { s += a * noise2(x * f, y * f, seed + i * 17); f *= 2; a *= 0.5; }
+  return s;
+}
+function ridgedNoise(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) {
+    let n = noise2(x * f, y * f, seed + i * 37);
+    n = 1 - Math.abs(n * 2 - 1);
+    s += n * a; f *= 2; a *= 0.5;
+  }
+  return s;
+}
+
+function drawBackground(ctx, seed, tint) {
+  if (location.search.includes('alpha')) return;   // ?alpha — экспорт с прозрачным фоном
+  const r = mulberry32(seed);
+  const g = ctx.createRadialGradient(256, 220, 30, 256, 256, 380);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  for (let i = 0; i < 4; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 120 + r() * 200;
+    const ng = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.04 + r() * 0.04));
+    ng.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.strokeStyle = 'rgba(86,216,255,0.055)';
+  ctx.lineWidth = 1;
+  const hs = 44, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 12; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 170; i++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = 0.15 + r() * 0.75;
+    ctx.fillStyle = r() < 0.18 ? rgb(255, 220, 150, a) : rgb(200, 230, 255, a);
+    ctx.beginPath(); ctx.arc(x, y, 0.5 + r() * 1.4, 0, 6.2832); ctx.fill();
+  }
+}
+
+function sampleBilinear(data, w, h, x, y) {
+  x = ((x % w) + w) % w;
+  y = clamp(y, 0, h - 1);
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const x1 = (x0 + 1) % w, y1 = Math.min(h - 1, y0 + 1);
+  const fx = x - x0, fy = y - y0;
+  const i00 = (y0 * w + x0) * 4, i10 = (y0 * w + x1) * 4;
+  const i01 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4;
+  const out = [0, 0, 0, 0];
+  for (let c = 0; c < 4; c++) out[c] = lerp(lerp(data[i00 + c], data[i10 + c], fx), lerp(data[i01 + c], data[i11 + c], fx), fy);
+  return out;
+}
+
+function sampleTile(data, u, v) {
+  u = u % 2; if (u < 0) u += 2; if (u > 1) u = 2 - u;
+  v = v % 2; if (v < 0) v += 2; if (v > 1) v = 2 - v;
+  return sampleBilinear(data, 512, 512, u * 511, v * 511);
+}
+
+function textureData(img) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, W, H);
+  return { data: ctx.getImageData(0, 0, W, H).data, w: W, h: H };
+}
+function drawRing(ctx, cx, cy, R, color, alpha, start, end) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.22);
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createLinearGradient(-R * 1.5, 0, R * 1.5, 0);
+  g.addColorStop(0, rgb(color[0], color[1], color[2], 0));
+  g.addColorStop(0.25, rgb(color[0], color[1], color[2], alpha * 0.5));
+  g.addColorStop(0.5, rgb(255, 250, 240, alpha));
+  g.addColorStop(0.75, rgb(color[0], color[1], color[2], alpha * 0.5));
+  g.addColorStop(1, rgb(color[0], color[1], color[2], 0));
+  ctx.strokeStyle = g;
+  ctx.lineWidth = R * 0.13;
+  ctx.beginPath(); ctx.ellipse(0, 0, R * 1.55, R * 0.40, 0, start, end); ctx.stroke();
+  ctx.restore();
+}
+
+function drawSphere(cv, map, opt) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, opt.seed, opt.tint);
+  const td = map;
+  const cx = 256, cy = 252, R = 168;
+
+  if (opt.rings) drawRing(ctx, cx, cy, R, opt.ringColor, 0.32, Math.PI, Math.PI * 2);
+
+  const glow = ctx.createRadialGradient(cx, cy, R * 0.7, cx, cy, R * 1.7);
+  glow.addColorStop(0, rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0.12));
+  glow.addColorStop(1, rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  const D = R * 2 + 2;
+  const tmp = document.createElement('canvas');
+  tmp.width = D; tmp.height = D;
+  const octx = tmp.getContext('2d');
+  const out = octx.createImageData(D, D);
+  const p = out.data;
+
+  const Lx = -0.52, Ly = -0.60, Lz = 0.61;
+  const cosR = Math.cos(opt.rot), sinR = Math.sin(opt.rot);
+
+  for (let y = 0; y < D; y++) {
+    for (let x = 0; x < D; x++) {
+      const nx = (x - D / 2) / R, ny = (y - D / 2) / R;
+      const d2 = nx * nx + ny * ny;
+      if (d2 > 1) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - d2));
+
+      const rx = nx * cosR + nz * sinR;
+      const rz = -nx * sinR + nz * cosR;
+      const lon = Math.atan2(rx, rz);
+      const lat = Math.asin(clamp(ny, -1, 1));
+      // сдвиг ставим так, чтобы шов карты всегда был сзади планеты
+      const seamOff = 0.5 - ((opt.rot + Math.PI) / (Math.PI * 2));
+      const uu = ((lon / (Math.PI * 2) + 0.5 + seamOff) % 1 + 1) % 1;
+      const u = uu * td.w;
+      const v = (0.5 - lat / Math.PI) * td.h;
+      const vv = 0.5 - lat / Math.PI;
+      let c = sampleBilinear(td.data, td.w, td.h, u, v);
+      if (opt.grade) c = opt.grade(c, uu, vv, opt);
+
+      let cr = c[0], cg = c[1], cb = c[2];
+
+      const ndl = clamp(nx * Lx + ny * Ly + nz * Lz, 0, 1);
+      const shade = 0.18 + 0.88 * Math.pow(ndl, 0.85);
+      cr *= shade; cg *= shade; cb *= shade;
+
+      const rim = Math.pow(1 - nz, 2.4) * opt.rimStrength;
+      cr = lerp(cr, opt.rim[0], rim); cg = lerp(cg, opt.rim[1], rim); cb = lerp(cb, opt.rim[2], rim);
+
+      const limb = Math.pow(nz, 0.35);
+      cr *= 0.45 + 0.55 * limb; cg *= 0.45 + 0.55 * limb; cb *= 0.45 + 0.55 * limb;
+
+      const i = (y * D + x) * 4;
+      p[i] = clamp(cr, 0, 255); p[i + 1] = clamp(cg, 0, 255); p[i + 2] = clamp(cb, 0, 255); p[i + 3] = 255;
+    }
+  }
+  octx.putImageData(out, 0, 0);
+  ctx.drawImage(tmp, cx - R, cy - R);
+
+  if (opt.atm) {
+    // мягкая атмосфера: свечение сразу за лимбом
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const a = opt.atm;
+    const A = opt.atmAlpha == null ? 0.5 : opt.atmAlpha;
+    const outer = R * 1.20;
+    const i0 = (R * 0.93) / outer;
+    const g2 = ctx.createRadialGradient(cx, cy, 0, cx, cy, outer);
+    g2.addColorStop(0, rgb(a[0], a[1], a[2], 0));
+    g2.addColorStop(i0, rgb(a[0], a[1], a[2], 0));
+    g2.addColorStop(i0 + 0.035, rgb(a[0], a[1], a[2], 0.09 * A));
+    g2.addColorStop(i0 + 0.072, rgb(a[0], a[1], a[2], 0.17 * A));
+    g2.addColorStop(i0 + 0.130, rgb(a[0], a[1], a[2], 0.10 * A));
+    g2.addColorStop(1, rgb(a[0], a[1], a[2], 0));
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+    ctx.restore();
+  } else {
+    ctx.strokeStyle = rgb(opt.rim[0], opt.rim[1], opt.rim[2], 0.28);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(cx, cy, R - 0.5, 0, 6.2832); ctx.stroke();
+  }
+
+  if (opt.rings) drawRing(ctx, cx, cy, R, opt.ringColor, 0.55, 0, Math.PI);
+}
+
+function makeDesert(variant, assets) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const p = img.data;
+  const seed = 7100 + variant * 131;
+  const palettes = [
+    [1.00, 0.90, 0.78],   // тёплый песок
+    [1.10, 0.95, 0.62],   // жёлтый
+    [1.12, 1.00, 0.86],   // светлый беж
+    [0.72, 0.62, 0.58],   // серо-бурый
+    [1.15, 0.78, 0.50],   // оранжевый
+    [1.05, 0.82, 0.78],   // розовый
+    [1.20, 0.66, 0.42],   // охра / ржавый
+    [0.94, 0.78, 0.96],   // лиловый пепел
+    [0.80, 0.94, 0.80],   // оливковый
+    [1.06, 0.56, 0.52],   // красный камень
+    [1.22, 0.98, 0.55],   // золотой
+    [0.86, 0.88, 1.00]    // холодный пепельный
+  ];
+  const pal = palettes[variant % palettes.length];
+
+  const heights = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const m = sampleBilinear(assets.mars, 1024, 512, u * 1024, v * 512);
+      const lum = (m[0] * .299 + m[1] * .587 + m[2] * .114) / 255;
+      heights[y * W + x] = lum * 0.70 + ridgedNoise(u * 7 + 30, v * 10 + 30, seed + 200, 5) * 0.30;
+    }
+  }
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const m = sampleBilinear(assets.mars, 1024, 512, u * 1024, v * 512);
+      const s = sampleTile(assets.sand, u * 7 + variant * 0.09, v * 3.5 + variant * 0.05);
+      let r = (m[0] * 0.78 + s[0] * 0.22) * pal[0];
+      let g = (m[1] * 0.78 + s[1] * 0.22) * pal[1];
+      let b = (m[2] * 0.78 + s[2] * 0.22) * pal[2];
+
+      const h = heights[y * W + x];
+      const hL = heights[y * W + ((x - 1 + W) % W)];
+      const hR = heights[y * W + ((x + 1) % W)];
+      const hU = heights[((y - 1 + H) % H) * W + x];
+      const hD = heights[((y + 1) % H) * W + x];
+      const dx = (hR - hL) * 10;
+      const dy = (hD - hU) * 10;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const nx = -dx * inv, ny = -dy * inv, nz = inv;
+      const ndl = clamp(nx * (-0.50) + ny * (-0.60) + nz * 0.62, 0, 1);
+      const shade = 0.20 + 1.15 * Math.pow(ndl, 0.8);
+      r *= shade; g *= shade; b *= shade;
+
+      const dark = (1 - smoothstep(0.08, 0.25, h)) * 0.42;
+      r = lerp(r, 50, dark); g = lerp(g, 40, dark); b = lerp(b, 38, dark);
+
+      const cap = smoothstep(0.84, 0.96, Math.abs((v - 0.5) * 2));
+      r = lerp(r, 235, cap * 0.7); g = lerp(g, 235, cap * 0.7); b = lerp(b, 230, cap * 0.7);
+
+      if (assets.clouds) {
+        const boost = (variant === 1 || variant === 4) ? 1.6 : 1.0;
+        const cl = sampleBilinear(assets.clouds, W, H, (u * W + variant * 0.13 * W) % W, v * H);
+        const lum = (cl[0] * .299 + cl[1] * .587 + cl[2] * .114) / 255;
+        const a = clamp((lum - 0.07) * 1.8 * boost, 0, 0.55);
+        r = lerp(r, 245, a); g = lerp(g, 235, a); b = lerp(b, 222, a);
+
+        const cl2 = sampleBilinear(assets.clouds, W, H, (u * W * 1.3 + variant * 0.31 * W) % W, (v * H * 0.8 + 40) % H);
+        const lum2 = (cl2[0] * .299 + cl2[1] * .587 + cl2[2] * .114) / 255;
+        const a2 = clamp((lum2 - 0.10) * 1.2 * boost, 0, 0.25);
+        r = lerp(r, 240, a2); g = lerp(g, 228, a2); b = lerp(b, 215, a2);
+      }
+
+      const i = (y * W + x) * 4;
+      p[i] = clamp(r, 0, 255); p[i + 1] = clamp(g, 0, 255); p[i + 2] = clamp(b, 0, 255); p[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { data: p, w: W, h: H };
+}
+
+function makeFrozen(variant, assets) {
+  const W = 1024, H = 512;
+  const heights = new Float32Array(W * H);
+  const seed = 7200 + variant * 137;
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const w1 = fbm(u * 2.2 + 10, v * 2.2 + 10, seed, 3);
+      const w2 = fbm(u * 2.4 + 40, v * 2.4 + 40, seed + 5, 3);
+      const w3 = fbm(u * 2.6 + 70, v * 2.6 + 70, seed + 9, 3);
+      const sum = w1 + w2 + w3 + 0.001;
+      const t = sampleTile(assets.ice2, u * 3, v * 2);
+      const t2 = sampleTile(assets.ice3, u * 2.4 + 0.3, v * 2.2 + 0.1);
+      const t3 = sampleTile(assets.ice4, u * 3.6 + 0.1, v * 2.4 + 0.4);
+      const r = (t[0] * w1 + t2[0] * w2 + t3[0] * w3) / sum;
+      const g = (t[1] * w1 + t2[1] * w2 + t3[1] * w3) / sum;
+      const b = (t[2] * w1 + t2[2] * w2 + t3[2] * w3) / sum;
+      const lum = (r * .299 + g * .587 + b * .114) / 255;
+      heights[y * W + x] = clamp(lum * 0.72 + ridgedNoise(u * 5 + 20, v * 8 + 20, seed + 100, 6) * 0.38, 0, 1);
+    }
+  }
+
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const p = img.data;
+  const palettes = [
+    [0.0, 0.0, 0.0],
+    [0.0, 0.04, 0.10],
+    [0.06, 0.08, 0.02],
+    [0.02, 0.02, 0.06],
+    [0.0, 0.06, 0.04],
+    [0.08, 0.0, 0.08]
+  ];
+  const pal = palettes[variant % palettes.length];
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const h = heights[y * W + x];
+      const w1 = fbm(u * 2.2 + 10, v * 2.2 + 10, seed, 3);
+      const w2 = fbm(u * 2.4 + 40, v * 2.4 + 40, seed + 5, 3);
+      const w3 = fbm(u * 2.6 + 70, v * 2.6 + 70, seed + 9, 3);
+      const sum = w1 + w2 + w3 + 0.001;
+      const t = sampleTile(assets.ice2, u * 3, v * 2);
+      const t2 = sampleTile(assets.ice3, u * 2.4 + 0.3, v * 2.2 + 0.1);
+      const t3 = sampleTile(assets.ice4, u * 3.6 + 0.1, v * 2.4 + 0.4);
+      let r = (t[0] * w1 + t2[0] * w2 + t3[0] * w3) / sum;
+      let g = (t[1] * w1 + t2[1] * w2 + t3[1] * w3) / sum;
+      let b = (t[2] * w1 + t2[2] * w2 + t3[2] * w3) / sum;
+
+      const elev = smoothstep(0.24, 0.74, h);
+      r = lerp(50, 238, elev) + pal[0] * 40;
+      g = lerp(110, 248, elev) + pal[1] * 40;
+      b = lerp(160, 255, elev) + pal[2] * 40;
+
+      const hL = heights[y * W + ((x - 1 + W) % W)];
+      const hR = heights[y * W + ((x + 1) % W)];
+      const hU = heights[((y - 1 + H) % H) * W + x];
+      const hD = heights[((y + 1) % H) * W + x];
+      const dx = (hR - hL) * 14;
+      const dy = (hD - hU) * 14;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const nx = -dx * inv, ny = -dy * inv, nz = inv;
+      const ndl = clamp(nx * (-0.50) + ny * (-0.60) + nz * 0.62, 0, 1);
+      const shade = 0.15 + 1.45 * Math.pow(ndl, 0.75);
+      r *= shade; g *= shade; b *= shade;
+
+      const valley = (1 - smoothstep(0.08, 0.26, h)) * 0.55;
+      r = lerp(r, 12, valley); g = lerp(g, 45, valley); b = lerp(b, 85, valley);
+
+      const snow = smoothstep(0.56, 0.80, h) * 0.9;
+      r = lerp(r, 250, snow); g = lerp(g, 252, snow); b = lerp(b, 255, snow);
+
+      const cap = smoothstep(0.80, 0.95, Math.abs((v - 0.5) * 2));
+      r = lerp(r, 245, cap * 0.9); g = lerp(g, 250, cap * 0.9); b = lerp(b, 255, cap * 0.9);
+
+      if (assets.clouds) {
+        const cl = sampleBilinear(assets.clouds, W, H, (u * W + variant * 0.17 * W) % W, v * H);
+        const lum = (cl[0] * .299 + cl[1] * .587 + cl[2] * .114) / 255;
+        const a = clamp((lum - 0.10) * 1.1, 0, 0.42);
+        r = lerp(r, 245, a); g = lerp(g, 250, a); b = lerp(b, 255, a);
+      }
+
+      const i = (y * W + x) * 4;
+      p[i] = clamp(r, 0, 255); p[i + 1] = clamp(g, 0, 255); p[i + 2] = clamp(b, 0, 255); p[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { data: p, w: W, h: H };
+}
+
+function makeFrozenMercury(variant, assets) {
+  const W = 1024, H = 512;
+  const seed = 7300 + variant * 149;
+  const heights = new Float32Array(W * H);
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const m = sampleBilinear(assets.mercury, 1024, 512, u * 1024, v * 512);
+      const lum = (m[0] * .299 + m[1] * .587 + m[2] * .114) / 255;
+      heights[y * W + x] = clamp(lum * 0.50 + fbm(u * 2.4 + 17, v * 2.4 + 5, seed + 300, 4) * 0.40 + ridgedNoise(u * 4.5 + 20, v * 5.5 + 20, seed + 100, 5) * 0.10, 0, 1);
+    }
+  }
+
+  // сглаживание рельефа — лёд ровнее камня
+  const smoothH = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          s += heights[((y + dy + H) % H) * W + ((x + dx + W) % W)];
+        }
+      }
+      smoothH[y * W + x] = s / 9;
+    }
+  }
+  heights.set(smoothH);
+
+  // шесть ледяных палитр: холодные, бирюзовые, сиреневые, розовые, мятные
+  const palettes = [
+    { low: [26, 62, 122],  mid: [84, 152, 218], high: [156, 208, 246], crack: [20, 56, 110] },
+    { low: [12, 84, 100],  mid: [58, 184, 194], high: [146, 226, 226], crack: [14, 66, 86] },
+    { low: [52, 48, 126],  mid: [134, 128, 226], high: [186, 180, 250], crack: [42, 40, 108] },
+    { low: [104, 54, 88],  mid: [202, 142, 172], high: [240, 196, 220], crack: [92, 46, 82] },
+    { low: [20, 92, 78],   mid: [88, 202, 172], high: [164, 230, 200], crack: [16, 76, 68] },
+    { low: [16, 60, 116],  mid: [70, 142, 202], high: [148, 198, 240], crack: [12, 48, 100] }
+  ];
+  const pal = palettes[variant % palettes.length];
+
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const p = img.data;
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const h = heights[y * W + x];
+
+      // течение льда
+      const wu = u + 0.035 * (fbm(u * 3.5 + 70, v * 3.5 + 70, seed + 33, 3) - 0.5);
+      const wv = v + 0.035 * (fbm(u * 3.5 + 90, v * 3.5 + 90, seed + 44, 3) - 0.5);
+      const t1 = sampleTile(assets.ice2, wu * 3.1, wv * 2.1);
+      const t2 = sampleTile(assets.ice3, wu * 2.4 + 0.3, wv * 2.2 + 0.1);
+      const t3 = sampleTile(assets.ice4, wu * 3.7 + 0.1, wv * 2.5 + 0.4);
+      const tr = (t1[0] + t2[0] + t3[0]) / 3;
+      const tg = (t1[1] + t2[1] + t3[1]) / 3;
+      const tb = (t1[2] + t2[2] + t3[2]) / 3;
+
+      const elev = smoothstep(0.14, 0.84, h);
+      let r, g, b;
+      if (elev < 0.56) {
+        const k = elev / 0.56;
+        r = lerp(pal.low[0], pal.mid[0], k);
+        g = lerp(pal.low[1], pal.mid[1], k);
+        b = lerp(pal.low[2], pal.mid[2], k);
+      } else {
+        const k = (elev - 0.56) / 0.44;
+        r = lerp(pal.mid[0], pal.high[0], k);
+        g = lerp(pal.mid[1], pal.high[1], k);
+        b = lerp(pal.mid[2], pal.high[2], k);
+      }
+
+      // фактура льда
+      r = r * 0.72 + tr * 0.28;
+      g = g * 0.72 + tg * 0.28;
+      b = b * 0.72 + tb * 0.28;
+
+      // трещины-линии
+      const lin = ridgedNoise(wu * 3.4 + 5, wv * 3.8 + 2, seed + 210, 5);
+      const crackMask = smoothstep(0.55, 0.82, fbm(u * 2.4 + 9, v * 2.0 + 21, seed + 777, 3));
+      const crack = smoothstep(0.92, 1.00, lin) * 0.38 * crackMask;
+      r = lerp(r, pal.crack[0], crack);
+      g = lerp(g, pal.crack[1], crack);
+      b = lerp(b, pal.crack[2], crack);
+
+      // рельеф
+      const hL = heights[y * W + ((x - 1 + W) % W)];
+      const hR = heights[y * W + ((x + 1) % W)];
+      const hU = heights[((y - 1 + H) % H) * W + x];
+      const hD = heights[((y + 1) % H) * W + x];
+      const dx = (hR - hL) * 9;
+      const dy = (hD - hU) * 9;
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const nx = -dx * inv, ny = -dy * inv, nz = inv;
+      const ndl = clamp(nx * (-0.50) + ny * (-0.60) + nz * 0.62, 0, 1);
+      const shade = 0.38 + 0.92 * Math.pow(ndl, 0.92);
+      r *= shade * 1.06; g *= shade * 1.06; b *= shade * 1.06;
+      // ледяная дымка у лимба
+      const limbHaze = Math.pow(1 - nz, 2.0) * 0.34;
+      r = lerp(r, 232, limbHaze); g = lerp(g, 244, limbHaze); b = lerp(b, 255, limbHaze);
+
+      // снежный наст
+      const snowMask = smoothstep(0.48, 0.78, h + 0.16 * fbm(u * 6 + 3, v * 6 + 8, seed + 77, 3));
+      r = lerp(r, 250, snowMask * 0.55);
+      g = lerp(g, 252, snowMask * 0.55);
+      b = lerp(b, 255, snowMask * 0.55);
+
+      // полярные шапки
+      const cap = smoothstep(0.72, 0.93, Math.abs((v - 0.5) * 2));
+      r = lerp(r, 244, cap * 0.85);
+      g = lerp(g, 250, cap * 0.85);
+      b = lerp(b, 255, cap * 0.85);
+
+      // снежные облака — процедурные, без швов и полос
+      const wisp = 0.40 + 0.60 * fbm(u * 3.0 + 7, v * 2.4 + 2, seed + 401, 3);
+      const cl1 = fbm(u * 3.4 + variant * 1.7, v * 2.2 + 0.7, seed + 500, 4);
+      const a1 = smoothstep(0.50, 0.76, cl1) * 0.66 * wisp;
+      const cl2 = fbm(u * 6.2 + 3, v * 3.6 + 5, seed + 600, 4);
+      const a2 = smoothstep(0.56, 0.82, cl2) * 0.30;
+      r = lerp(r, 252, a1); g = lerp(g, 254, a1); b = lerp(b, 255, a1);
+      r = lerp(r, 246, a2); g = lerp(g, 250, a2); b = lerp(b, 255, a2);
+
+      const i = (y * W + x) * 4;
+      p[i] = clamp(r, 0, 255); p[i + 1] = clamp(g, 0, 255); p[i + 2] = clamp(b, 0, 255); p[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { data: p, w: W, h: H };
+}
+
+function rampColor(t, ramp) {
+  t = clamp(t, 0, 1);
+  let a, b, k;
+  if (t < 0.46) { a = ramp[0]; b = ramp[1]; k = t / 0.46; }
+  else { a = ramp[1]; b = ramp[2]; k = (t - 0.46) / 0.54; }
+  return [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
+}
+
+function gasGrade(c, u, v, opt) {
+  const lum = (c[0] * .299 + c[1] * .587 + c[2] * .114) / 255;
+  // крупные полосы вдоль широт + текстура планеты
+  const band = fbm(u * 1.8 + opt.seed * 0.011, v * 7.5, opt.seed + 31, 4);
+  const t = clamp(lum * 0.85 + (band - 0.5) * 0.75, 0, 1);
+  const col = rampColor(t, opt.ramp);
+
+  // мелкая турбулентность из текстуры
+  const det = 0.86 + 0.30 * lum;
+  col[0] = clamp(col[0] * det, 0, 255);
+  col[1] = clamp(col[1] * det, 0, 255);
+  col[2] = clamp(col[2] * det, 0, 255);
+
+  // светлые облачные волокна
+  const sw = fbm(u * 3.2 + 3, v * 11 + 7, opt.seed + 71, 4);
+  const a = smoothstep(0.58, 0.84, sw) * 0.55;
+  col[0] = lerp(col[0], 252, a);
+  col[1] = lerp(col[1], 250, a);
+  col[2] = lerp(col[2], 246, a);
+  return col;
+}
+
+function solidGrade(c, u, v, opt) {
+  const lum = (c[0] * .299 + c[1] * .587 + c[2] * .114) / 255;
+  // цветовые зоны
+  const zone = fbm(u * 2.2 + opt.seed * 0.013, v * 2.2 + 4, opt.seed + 13, 3);
+  const tz = clamp(0.5 + (zone - 0.5) * 1.45, 0, 1);
+  const col = rampColor(tz, opt.ramp);
+
+  // рельеф и кратеры из текстуры
+  const det = 0.34 + 1.25 * Math.pow(lum, opt.pow || 1.0);
+  col[0] = clamp(col[0] * det, 0, 255);
+  col[1] = clamp(col[1] * det, 0, 255);
+  col[2] = clamp(col[2] * det, 0, 255);
+
+  // пыль
+  const dust = fbm(u * 7.0 + 5, v * 4.0 + 1, opt.seed + 47, 4);
+  const d = (dust - 0.5) * 0.30;
+  col[0] = clamp(col[0] * (1 + d), 0, 255);
+  col[1] = clamp(col[1] * (1 + d * 0.95), 0, 255);
+  col[2] = clamp(col[2] * (1 + d * 0.9), 0, 255);
+
+  // дымка
+  const cl = fbm(u * 3.4 + 11, v * 3.0 + 6, opt.seed + 83, 4);
+  const a = smoothstep(0.66, 0.90, cl) * (opt.clouds || 0.22);
+  col[0] = lerp(col[0], 250, a);
+  col[1] = lerp(col[1], 250, a);
+  col[2] = lerp(col[2], 252, a);
+  return col;
+}
+
+function drawStar(cv, sun, opt) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, opt.seed, opt.tint);
+  const td = textureData(sun);
+  const cx = 256, cy = 252, R = opt.radius;
+  const T = [opt.tint[0] * 255, opt.tint[1] * 255, opt.tint[2] * 255];
+
+  const corona = ctx.createRadialGradient(cx, cy, R * 0.8, cx, cy, R * 1.75);
+  corona.addColorStop(0, rgb(T[0], T[1], T[2], 0.34));
+  corona.addColorStop(0.38, rgb(T[0], T[1], T[2], 0.14));
+  corona.addColorStop(1, rgb(T[0], T[1], T[2], 0));
+  ctx.fillStyle = corona;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 18; i++) {
+    const a = i * Math.PI * 2 / 18 + (opt.rayShift || 0);
+    const len = R * (1.08 + (i % 3) * 0.10);
+    ctx.save(); ctx.rotate(a);
+    const g = ctx.createLinearGradient(R * 0.9, 0, len, 0);
+    g.addColorStop(0, rgb(T[0], T[1], T[2], 0.20));
+    g.addColorStop(1, rgb(T[0], T[1], T[2], 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(R * 0.9, -R * 0.035); ctx.lineTo(len, 0); ctx.lineTo(R * 0.9, R * 0.035); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  const D = Math.ceil(R * 2) + 2;
+  const tmp = document.createElement('canvas');
+  tmp.width = D; tmp.height = D;
+  const octx = tmp.getContext('2d');
+  const out = octx.createImageData(D, D);
+  const p = out.data;
+  const cosR = Math.cos(opt.rot), sinR = Math.sin(opt.rot);
+
+  for (let y = 0; y < D; y++) {
+    for (let x = 0; x < D; x++) {
+      const nx = (x - D / 2) / R, ny = (y - D / 2) / R;
+      const d2 = nx * nx + ny * ny;
+      if (d2 > 1) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - d2));
+      const rx = nx * cosR + nz * sinR;
+      const rz = -nx * sinR + nz * cosR;
+      const lon = Math.atan2(rx, rz);
+      const lat = Math.asin(clamp(ny, -1, 1));
+      const u = (lon / (Math.PI * 2) + 0.5) * td.w;
+      const v = (0.5 - lat / Math.PI) * td.h;
+      const c = sampleBilinear(td.data, td.w, td.h, u, v);
+      const lum = (c[0] * .299 + c[1] * .587 + c[2] * .114) / 255;
+      let cr = T[0] * (0.52 + 0.55 * lum);
+      let cg = T[1] * (0.52 + 0.55 * lum);
+      let cb = T[2] * (0.52 + 0.55 * lum);
+      const hot = Math.pow(lum, 2.2) * 0.5;
+      cr = lerp(cr, 255, hot * 0.30); cg = lerp(cg, 250, hot * 0.28); cb = lerp(cb, 240, hot * 0.26);
+      const limb = Math.pow(nz, 0.5);
+      const bright = 0.70 + 0.30 * limb;
+      cr *= bright; cg *= bright; cb *= bright;
+      const rim = Math.pow(1 - nz, 3) * 0.22;
+      cr = lerp(cr, T[0], rim); cg = lerp(cg, T[1], rim); cb = lerp(cb, T[2], rim);
+      const i = (y * D + x) * 4;
+      p[i] = clamp(cr, 0, 255); p[i + 1] = clamp(cg, 0, 255); p[i + 2] = clamp(cb, 0, 255); p[i + 3] = 255;
+    }
+  }
+  octx.putImageData(out, 0, 0);
+  ctx.drawImage(tmp, cx - R, cy - R);
+  ctx.strokeStyle = rgb(T[0], T[1], T[2], 0.45);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(cx, cy, R - 0.5, 0, 6.2832); ctx.stroke();
+}
+
+function drawBlackHole(cv, variant) {
+  const ctx = cv.getContext('2d');
+  const tint = [[120,190,255],[90,160,255],[160,120,255],[180,220,255],[100,210,235],[140,140,255]][variant % 6];
+  drawBackground(ctx, 9500 + variant * 17, tint);
+
+  const cx = 256, cy = 256;
+  const angle = -0.45 + variant * 0.18;
+  const blue = tint;
+
+  // outer glow
+  const bg = ctx.createRadialGradient(cx, cy, 20, cx, cy, 300);
+  bg.addColorStop(0, rgb(blue[0], blue[1], blue[2], 0.25));
+  bg.addColorStop(0.5, rgb(blue[0], blue[1], blue[2], 0.08));
+  bg.addColorStop(1, rgb(blue[0], blue[1], blue[2], 0));
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+
+  // accretion disk
+  const dg = ctx.createRadialGradient(0, 0, 40, 0, 0, 235);
+  dg.addColorStop(0, 'rgba(255,255,255,0)');
+  dg.addColorStop(0.38, rgb(blue[0], blue[1], blue[2], 0.20));
+  dg.addColorStop(0.48, 'rgba(240,250,255,0.85)');
+  dg.addColorStop(0.58, rgb(blue[0], blue[1], blue[2], 0.75));
+  dg.addColorStop(0.78, rgb(blue[0], blue[1], blue[2], 0.22));
+  dg.addColorStop(1, rgb(blue[0], blue[1], blue[2], 0));
+  ctx.fillStyle = dg;
+  ctx.beginPath(); ctx.ellipse(0, 0, 240, 58, 0, 0, 6.2832); ctx.fill();
+
+  // lensing / inner ring
+  ctx.strokeStyle = 'rgba(240,250,255,0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, 92, 0, 6.2832); ctx.stroke();
+  ctx.strokeStyle = rgb(blue[0], blue[1], blue[2], 0.25);
+  ctx.lineWidth = 16;
+  ctx.beginPath(); ctx.arc(0, 0, 108, 0, 6.2832); ctx.stroke();
+
+  // event horizon
+  ctx.fillStyle = '#000000';
+  ctx.beginPath(); ctx.arc(0, 0, 78, 0, 6.2832); ctx.fill();
+
+  // foreground disk arc
+  const fg = ctx.createLinearGradient(-230, 0, 230, 0);
+  fg.addColorStop(0, rgb(blue[0], blue[1], blue[2], 0));
+  fg.addColorStop(0.35, rgb(blue[0], blue[1], blue[2], 0.55));
+  fg.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+  fg.addColorStop(0.65, rgb(blue[0], blue[1], blue[2], 0.55));
+  fg.addColorStop(1, rgb(blue[0], blue[1], blue[2], 0));
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 12;
+  ctx.beginPath(); ctx.ellipse(0, 0, 225, 54, 0, 0.10, Math.PI - 0.10); ctx.stroke();
+
+  ctx.restore();
+
+  // vignette
+  const vg = ctx.createRadialGradient(256, 256, 140, 256, 256, 350);
+  vg.addColorStop(0, 'rgba(2,4,10,0)');
+  vg.addColorStop(1, 'rgba(2,4,10,0.5)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.strokeStyle = 'rgba(86,216,255,0.16)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, SIZE - 1, SIZE - 1);
+}
+
+function load(src) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const type = params.get('type') || 'desert';
+  const from = +(params.get('from') || 0);
+  const to = +(params.get('to') || 6);
+
+  if (type === 'blackhole') {
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      drawBlackHole(cv, i);
+      ASSETS['blackhole-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  } else if (type === 'star') {
+    const sun = await load('../stars/sun.jpg');
+    const starType = params.get('star') || 'yellow';
+    const STARS = {
+      'red-dwarf': { tint: [1.00, 0.33, 0.20], radius: 140, rot: 0.2, rayShift: 0.1 },
+      'yellow': { tint: [1.00, 0.80, 0.42], radius: 160, rot: 0.5, rayShift: 0.0 },
+      'blue-giant': { tint: [0.55, 0.80, 1.00], radius: 180, rot: 0.3, rayShift: 0.2 },
+      'red-giant': { tint: [1.00, 0.28, 0.14], radius: 190, rot: 0.7, rayShift: 0.15 }
+    };
+    const cfg = STARS[starType];
+    const SHIFTS = [
+      [1.00, 1.00, 1.00],
+      [1.14, 0.95, 0.82],
+      [0.86, 1.03, 1.16],
+      [1.22, 0.90, 0.74],
+      [0.80, 0.98, 1.20],
+      [0.95, 1.10, 0.92]
+    ];
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const sh = SHIFTS[i % SHIFTS.length];
+      drawStar(cv, sun, {
+        seed: 9000 + i * 17,
+        tint: [
+          clamp(cfg.tint[0] * sh[0], 0, 1),
+          clamp(cfg.tint[1] * sh[1], 0, 1),
+          clamp(cfg.tint[2] * sh[2], 0, 1)
+        ],
+        radius: cfg.radius * (0.88 + i * 0.045),
+        rot: cfg.rot + i * 0.45,
+        rayShift: cfg.rayShift + i * 0.08
+      });
+      ASSETS[starType + '-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  } else if (type === 'gas') {
+    const jup = await load('../planets/textures/jupiter.jpg');
+    const sat = await load('../planets/textures/saturn.jpg');
+    const jd = textureData(jup);
+    const sd = textureData(sat);
+    // полосатые палитры: тёмный пояс, основной тон, светлая зона
+    const RAMPS = [
+      [[92, 50, 24], [204, 124, 58], [255, 236, 196]],   // янтарный
+      [[118, 92, 58], [222, 186, 134], [255, 248, 224]],  // песочный
+      [[16, 64, 92], [74, 168, 196], [224, 250, 255]],    // бирюзовый
+      [[92, 26, 34], [196, 84, 78], [255, 222, 204]],     // багровый
+      [[46, 38, 98], [136, 120, 206], [240, 232, 255]],   // фиолетовый
+      [[58, 64, 26], [148, 156, 74], [248, 250, 206]],    // оливковый
+      [[70, 36, 12], [180, 96, 40], [255, 216, 160]],     // медный
+      [[24, 54, 44], [86, 150, 120], [226, 246, 226]]     // изумрудный
+    ];
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const map = i % 2 === 0 ? jd : sd;
+      const ramp = RAMPS[i % RAMPS.length];
+      const ringCol = ramp[2];
+      drawSphere(cv, map, {
+        seed: 9300 + i * 23,
+        tint: ramp[1],
+        rim: ramp[2],
+        rimStrength: 0.34,
+        atm: ramp[2],
+        atmAlpha: 1.25,
+        rot: 0.4 + i * 0.55,
+        uOff: (i * 0.13) % 1,
+        grade: gasGrade,
+        ramp: ramp,
+        rings: (i % 3 === 0),
+        ringColor: ringCol,
+        variant: i
+      });
+      ASSETS['gas-giant-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  } else if (type === 'solid') {
+    const merc = await load('../planets/textures/mercury.jpg');
+    const mars = await load('../planets/textures/mars.jpg');
+    const moon = await load('../planets/textures/moon.jpg');
+    const maps = [textureData(merc), textureData(mars), textureData(moon)];
+    // каменные палитры: тень, основной тон, свет
+    const SOLID = [
+      { ramp: [[58, 24, 16], [150, 70, 44], [238, 168, 120]], tint: [220, 120, 70], rim: [255, 190, 150], pow: 0.95 },
+      { ramp: [[66, 48, 20], [168, 120, 54], [246, 214, 150]], tint: [220, 190, 120], rim: [255, 236, 180], pow: 0.98 },
+      { ramp: [[80, 72, 12], [186, 178, 52], [252, 250, 170]], tint: [230, 220, 100], rim: [255, 252, 190], pow: 1.00 },
+      { ramp: [[24, 26, 30], [86, 92, 102], [188, 196, 206]], tint: [150, 160, 175], rim: [210, 220, 235], pow: 0.92 },
+      { ramp: [[70, 30, 24], [170, 86, 60], [242, 176, 130]], tint: [210, 140, 100], rim: [255, 200, 165], pow: 0.96 },
+      { ramp: [[18, 42, 64], [74, 128, 170], [202, 232, 252]], tint: [120, 180, 230], rim: [190, 230, 255], pow: 0.94 },
+      { ramp: [[40, 26, 60], [120, 94, 160], [226, 206, 246]], tint: [170, 140, 225], rim: [225, 210, 250], pow: 0.97 },
+      { ramp: [[14, 50, 48], [72, 140, 128], [190, 236, 224]], tint: [120, 200, 185], rim: [195, 245, 235], pow: 0.95 }
+    ];
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const map = maps[i % 3];
+      const cfg = SOLID[i % SOLID.length];
+      drawSphere(cv, map, {
+        seed: 9400 + i * 29,
+        tint: cfg.tint,
+        rim: cfg.rim,
+        rimStrength: 0.30,
+        atm: cfg.rim,
+        atmAlpha: 0.85,
+        rot: 0.2 + i * 0.55,
+        uOff: (i * 0.19) % 1,
+        grade: solidGrade,
+        ramp: cfg.ramp,
+        pow: cfg.pow,
+        clouds: 0.38,
+        rings: (i % 3 === 1),
+        ringColor: cfg.ramp[2],
+        flat: params.get('flat') === '1'
+      });
+      ASSETS['solid-giant-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  } else if (type === 'frozen') {
+    const ice2 = await load('../planets/ai-tiles/tiles/ice2.png');
+    const ice3 = await load('../planets/ai-tiles/tiles/ice3.png');
+    const ice4 = await load('../planets/ai-tiles/tiles/ice4.png');
+    const clouds = await load('../planets/textures/earth-clouds.jpg');
+    const merc = await load('../planets/textures/mercury.jpg');
+    const assets = {
+      ice2: (function(){ const c=document.createElement('canvas'); c.width=512;c.height=512; const x=c.getContext('2d'); x.drawImage(ice2,0,0,512,512); return x.getImageData(0,0,512,512).data; })(),
+      ice3: (function(){ const c=document.createElement('canvas'); c.width=512;c.height=512; const x=c.getContext('2d'); x.drawImage(ice3,0,0,512,512); return x.getImageData(0,0,512,512).data; })(),
+      ice4: (function(){ const c=document.createElement('canvas'); c.width=512;c.height=512; const x=c.getContext('2d'); x.drawImage(ice4,0,0,512,512); return x.getImageData(0,0,512,512).data; })(),
+      clouds: (function(){ const c=document.createElement('canvas'); c.width=1024;c.height=512; const x=c.getContext('2d'); x.drawImage(clouds,0,0,1024,512); return x.getImageData(0,0,1024,512).data; })(),
+      mercury: (function(){ const c=document.createElement('canvas'); c.width=1024;c.height=512; const x=c.getContext('2d'); x.drawImage(merc,0,0,1024,512); return x.getImageData(0,0,1024,512).data; })()
+    };
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const map = makeFrozenMercury(i, assets);
+      const tints = [
+        { tint: [120, 190, 240], rim: [170, 235, 255] },
+        { tint: [96, 214, 216], rim: [164, 250, 248] },
+        { tint: [150, 156, 245], rim: [196, 200, 255] },
+        { tint: [224, 170, 200], rim: [255, 214, 232] },
+        { tint: [120, 220, 190], rim: [176, 255, 228] },
+        { tint: [100, 176, 236], rim: [156, 216, 255] }
+      ][i % 6];
+      drawSphere(cv, map, {
+        seed: 9500 + i * 31,
+        tint: tints.tint,
+        rim: tints.rim,
+        rimStrength: 0.22,
+        atm: tints.rim,
+        atmAlpha: 0.95 + (i % 3) * 0.15,
+        rot: 0.2 + i * 0.55,
+        uOff: (i * 0.17) % 1
+      });
+      ASSETS['frozen-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  } else {
+    const mars = await load('../planets/textures/mars.jpg');
+    const sand = await load('../planets/ai-tiles/tiles/sand.png');
+    const clouds = await load('../planets/textures/earth-clouds.jpg');
+    const assets = {
+      mars: (function(){ const c=document.createElement('canvas'); c.width=1024;c.height=512; const x=c.getContext('2d'); x.drawImage(mars,0,0,1024,512); return x.getImageData(0,0,1024,512).data; })(),
+      sand: (function(){ const c=document.createElement('canvas'); c.width=512;c.height=512; const x=c.getContext('2d'); x.drawImage(sand,100,100,380,380,0,0,512,512); return x.getImageData(0,0,512,512).data; })(),
+      clouds: (function(){ const c=document.createElement('canvas'); c.width=1024;c.height=512; const x=c.getContext('2d'); x.drawImage(clouds,0,0,1024,512); return x.getImageData(0,0,1024,512).data; })()
+    };
+    for (let i = from; i < to; i++) {
+      const cv = document.createElement('canvas');
+      cv.width = SIZE; cv.height = SIZE;
+      grid.appendChild(cv);
+      const map = makeDesert(i, assets);
+      const dunes = [
+        { tint: [222, 140, 82], rim: [255, 200, 150] },
+        { tint: [232, 190, 96], rim: [255, 232, 165] },
+        { tint: [232, 214, 176], rim: [255, 244, 220] },
+        { tint: [150, 132, 120], rim: [205, 190, 178] },
+        { tint: [236, 150, 84], rim: [255, 205, 155] },
+        { tint: [226, 168, 168], rim: [255, 218, 216] },
+        { tint: [214, 118, 66], rim: [250, 178, 120] },
+        { tint: [188, 158, 214], rim: [228, 206, 248] },
+        { tint: [166, 196, 148], rim: [212, 236, 190] },
+        { tint: [204, 104, 96], rim: [246, 166, 152] },
+        { tint: [238, 196, 102], rim: [255, 236, 170] },
+        { tint: [170, 180, 206], rim: [214, 224, 244] }
+      ][i % 12];
+      drawSphere(cv, map, {
+        seed: 9600 + i * 37,
+        tint: dunes.tint,
+        rim: dunes.rim,
+        rimStrength: 0.32,
+        atm: dunes.rim,
+        atmAlpha: 0.55,
+        rot: 0.3 + i * 0.55,
+        uOff: (i * 0.17) % 1
+      });
+      ASSETS['desert-' + String(i + 1).padStart(2, '0')] = cv.toDataURL('image/png');
+    }
+  }
+
+  if (location.search.includes('export')) {
+    document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+  }
+})();
+</script>
+</body>
+</html>
+

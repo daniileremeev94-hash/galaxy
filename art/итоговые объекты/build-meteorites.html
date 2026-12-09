@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Метеориты — сложные формы</title>
+<style>
+  html, body { margin: 0; background: #04050a; }
+  canvas { width: 128px; height: 128px; display: block; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+const SIZE = 512;
+const grid = document.getElementById('grid');
+const ASSETS = {};
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+function rgb(r, g, b, a) { return 'rgba(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ',' + (a == null ? 1 : a) + ')'; }
+
+function hash2(x, y, seed) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise2(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const v00 = hash2(xi, yi, seed), v10 = hash2(xi + 1, yi, seed);
+  const v01 = hash2(xi, yi + 1, seed), v11 = hash2(xi + 1, yi + 1, seed);
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return lerp(lerp(v00, v10, u), lerp(v01, v11, u), v);
+}
+function fbm(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < oct; i++) { s += a * noise2(x * f, y * f, seed + i * 17); norm += a; f *= 2.03; a *= 0.5; }
+  return s / norm;
+}
+function ridged(x, y, seed, oct) {
+  let s = 0, a = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < oct; i++) {
+    let n = noise2(x * f, y * f, seed + i * 37);
+    n = 1 - Math.abs(n * 2 - 1);
+    s += n * a; norm += a; f *= 2.01; a *= 0.5;
+  }
+  return s / norm;
+}
+
+function drawBackground(ctx, seed, tint) {
+  if (location.search.includes('alpha')) return;   // ?alpha — экспорт с прозрачным фоном
+  const r = mulberry32(seed);
+  const g = ctx.createRadialGradient(256, 220, 30, 256, 256, 380);
+  g.addColorStop(0, '#0a1830');
+  g.addColorStop(0.5, '#060b16');
+  g.addColorStop(1, '#020308');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  for (let i = 0; i < 4; i++) {
+    const x = r() * SIZE, y = r() * SIZE, rad = 120 + r() * 200;
+    const ng = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    ng.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.04 + r() * 0.04));
+    ng.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.strokeStyle = 'rgba(86,216,255,0.055)';
+  ctx.lineWidth = 1;
+  const hs = 44, hw = Math.sqrt(3) * hs;
+  for (let row = -1; row < 12; row++) {
+    for (let col = -1; col < 12; col++) {
+      const cx = col * hw + (row % 2 ? hw / 2 : 0);
+      const cy = row * hs * 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k + Math.PI / 6;
+        const px = cx + Math.cos(a) * hs, py = cy + Math.sin(a) * hs;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  for (let i = 0; i < 170; i++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = 0.15 + r() * 0.75;
+    ctx.fillStyle = r() < 0.18 ? rgb(255, 220, 150, a) : rgb(200, 230, 255, a);
+    ctx.beginPath(); ctx.arc(x, y, 0.5 + r() * 1.4, 0, 6.2832); ctx.fill();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Объёмный камень: неровный силуэт (низкие частоты), рельеф из fBm,
+// кратеры, ламберт + блик + контровой свет. Всё считается попиксельно.
+// ---------------------------------------------------------------------------
+function renderRock(seed, base, opts) {
+  const S = SIZE;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(S, S);
+  const px = img.data;
+  const cx = 256, cy = 252;
+  const R = opts.R;
+
+  const Lx = -0.52, Ly = -0.58, Lz = 0.63;
+  const ll = Math.hypot(Lx, Ly, Lz);
+  const lx = Lx / ll, ly = Ly / ll, lz = Lz / ll;
+  const hx = lx, hy = ly, hz = lz + 1.0;
+  const hl = Math.hypot(hx, hy, hz);
+
+  const STEP = 2;
+  const GW = Math.ceil(S / STEP) + 2;
+  const heights = new Float32Array(GW * GW);
+  const rnd = mulberry32(seed + 17);
+
+  // кратеры
+  const craters = [];
+  const nC = opts.craters == null ? 9 : opts.craters;
+  for (let i = 0; i < nC; i++) {
+    const a = rnd() * 6.2832;
+    const d = Math.sqrt(rnd()) * 0.62;
+    craters.push({
+      x: Math.cos(a) * d,
+      y: Math.sin(a) * d,
+      r: 0.10 + rnd() * 0.16,
+      depth: 0.85 + rnd() * 1.1
+    });
+  }
+
+  for (let gy = 0; gy < GW; gy++) {
+    for (let gx = 0; gx < GW; gx++) {
+      const nx = (gx * STEP - cx) / R;
+      const ny = (gy * STEP - cy) / R;
+      let h = 0;
+      h += 0.58 * fbm(nx * 1.9 + 4, ny * 1.9 + 9, seed, 5);
+      h += 0.30 * fbm(nx * 5.2 + 21, ny * 5.2 + 3, seed + 7, 5);
+      h += 0.18 * ridged(nx * 9.0 + 7, ny * 9.0 + 5, seed + 13, 4);
+      h += 0.07 * ridged(nx * 20.0 + 3, ny * 20.0 + 11, seed + 29, 3);
+      h += 0.045 * ridged(nx * 34.0 + 13, ny * 34.0 + 21, seed + 47, 2);
+      for (let c = 0; c < craters.length; c++) {
+        const cr = craters[c];
+        const ddx = nx - cr.x, ddy = ny - cr.y;
+        const d = Math.sqrt(ddx * ddx + ddy * ddy) / cr.r;
+        if (d < 1.45) {
+          if (d < 1) h -= cr.depth * 0.55 * Math.pow(1 - d * d, 1.4);
+          h += cr.depth * 0.13 * Math.exp(-Math.pow((d - 1.04) / 0.16, 2));
+        }
+      }
+      heights[gy * GW + gx] = h;
+    }
+  }
+
+  function sampleH(x, y) {
+    const fx = x / STEP, fy = y / STEP;
+    const x0 = Math.max(0, Math.min(GW - 2, Math.floor(fx)));
+    const y0 = Math.max(0, Math.min(GW - 2, Math.floor(fy)));
+    const tx = fx - x0, ty = fy - y0;
+    const a = heights[y0 * GW + x0], b = heights[y0 * GW + x0 + 1];
+    const c = heights[(y0 + 1) * GW + x0], e = heights[(y0 + 1) * GW + x0 + 1];
+    return lerp(lerp(a, b, tx), lerp(c, e, tx), ty);
+  }
+
+  // контур: медленно меняющийся радиус + пара лепестков
+  const NB = 720;
+  const sil = new Float32Array(NB);
+  const ph1 = rnd() * 6.2832, ph2 = rnd() * 6.2832;
+  for (let i = 0; i < NB; i++) {
+    const a = i / NB * 6.2832;
+    const n = fbm(Math.cos(a) * 1.35 + 12, Math.sin(a) * 1.35 + 7, seed + 41, 3);
+    sil[i] = 0.72 + 0.40 * n + 0.075 * Math.sin(3 * a + ph1) + 0.050 * Math.sin(5 * a + ph2) + 0.030 * Math.sin(7 * a + ph1 * 2);
+  }
+  function silAt(a) {
+    let f = a / 6.2832 * NB;
+    f = ((f % NB) + NB) % NB;
+    const i0 = Math.floor(f), i1 = (i0 + 1) % NB;
+    return lerp(sil[i0], sil[i1], f - i0);
+  }
+
+  const baseCol = base;
+  const crackDark = opts.crackDark == null ? 0.0 : opts.crackDark;
+  const icy = opts.icy ? 1 : 0;
+
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = x - cx, dy = y - cy;
+      const t = Math.hypot(dx, dy) / R;
+      if (t > 1.25) continue;
+
+      const ang = Math.atan2(dy, dx);
+      const lim = silAt(ang);
+      if (t > lim) continue;
+
+      const nx = dx / (R * lim);
+      const ny = dy / (R * lim);
+      const t2 = nx * nx + ny * ny;
+      const nz = Math.sqrt(Math.max(0.0001, 1 - t2));
+
+      // рельеф
+      const hv = sampleH(x, y);
+      const gx = (sampleH(x + 2, y) - sampleH(x - 2, y)) / 4;
+      const gy = (sampleH(x, y + 2) - sampleH(x, y - 2)) / 4;
+      const bump = 6.0;
+
+      let Nx = nx - gx * bump * 0.5;
+      let Ny = ny - gy * bump * 0.5;
+      let Nz = nz;
+      const nl = Math.hypot(Nx, Ny, Nz);
+      Nx /= nl; Ny /= nl; Nz /= nl;
+
+      const ndl = clamp(Nx * lx + Ny * ly + Nz * lz, 0, 1);
+      const gravel = fbm(x * 0.075, y * 0.075, seed + 151, 3);
+      const diff = (0.030 + 1.40 * Math.pow(ndl, 1.85)) * (0.74 + 0.50 * gravel);
+
+      // альбедо: оттенок + крупные пятна + мелкая пыль
+      const mottle = fbm(x * 0.010, y * 0.010, seed + 91, 4);
+      const dust = fbm(x * 0.16, y * 0.16, seed + 121, 4);
+      let alb = baseCol.map(v => v * (0.48 + 0.52 * mottle) * (0.62 + 0.62 * dust) * (0.78 + 0.34 * gravel));
+      alb = [alb[0], alb[1], alb[2]];
+
+      // трещины / прожилки
+      if (crackDark > 0) {
+        const cr = ridged(x * 0.012 + 3, y * 0.012 + 8, seed + 61, 4);
+        const crev = smoothstep(0.74, 0.96, cr) * crackDark;
+        alb[0] = lerp(alb[0], alb[0] * 0.35, crev);
+        alb[1] = lerp(alb[1], alb[1] * 0.40, crev);
+        alb[2] = lerp(alb[2], alb[2] * 0.48, crev);
+      }
+
+      // затенение впадин + направленная тень от рельефа
+      const occ1 = sampleH(x - lx * 9, y - ly * 9);
+      const occ2 = sampleH(x - lx * 18, y - ly * 18);
+      const occ = Math.max(occ1, occ2);
+      const shadowTerm = smoothstep(-0.08, 0.20, hv - occ + 0.08);
+      const ao = clamp(0.35 + 1.05 * smoothstep(-0.55, 0.50, hv), 0.18, 1.25) * (0.55 + 0.45 * shadowTerm);
+
+      let cr_ = alb[0] * diff * ao;
+      let cg_ = alb[1] * diff * ao;
+      let cb_ = alb[2] * diff * ao;
+
+      // блик
+      const sp = Math.pow(clamp(Nx * hx / hl + Ny * hy / hl + Nz * hz / hl, 0, 1), 26);
+      const spk = sp * (0.05 + (icy ? 0.10 : 0.03));
+      cr_ += 250 * spk; cg_ += 248 * spk; cb_ += 240 * spk;
+
+      // контровой свет по краю
+      const rim = Math.pow(1 - nz, 3.2);
+      const rimCol = icy ? [150, 205, 245] : [235, 225, 210];
+      cr_ = lerp(cr_, rimCol[0], rim * 0.32);
+      cg_ = lerp(cg_, rimCol[1], rim * 0.32);
+      cb_ = lerp(cb_, rimCol[2], rim * 0.32);
+
+      // затемнение к лимбу
+      const limb = 0.35 + 0.65 * Math.pow(nz, 0.45);
+      cr_ *= limb; cg_ *= limb; cb_ *= limb;
+
+      const alpha = smoothstep(0, 1, (lim - t) * R / 2.2) * 255;
+
+      const i = (y * S + x) * 4;
+      px[i] = clamp(cr_, 0, 255);
+      px[i + 1] = clamp(cg_, 0, 255);
+      px[i + 2] = clamp(cb_, 0, 255);
+      px[i + 3] = alpha;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // чёрная обводка контура крупными пикселями
+  if (opts.outline) {
+    const P = opts.outline;
+    const mask = document.createElement('canvas');
+    mask.width = S; mask.height = S;
+    const mctx = mask.getContext('2d');
+    mctx.fillStyle = '#07070c';
+    for (let by = 0; by < S; by += P) {
+      for (let bx = 0; bx < S; bx += P) {
+        let hit = false;
+        const yEnd = Math.min(S, by + P), xEnd = Math.min(S, bx + P);
+        for (let yy = by; yy < yEnd && !hit; yy += 2) {
+          for (let xx = bx; xx < xEnd; xx += 2) {
+            if (px[(yy * S + xx) * 4 + 3] > 60) { hit = true; break; }
+          }
+        }
+        if (hit) { const e = P * 0.5; mctx.fillRect(bx - e, by - e, P + 2 * e, P + 2 * e); }
+      }
+    }
+    const outCv = document.createElement('canvas');
+    outCv.width = S; outCv.height = S;
+    const octx2 = outCv.getContext('2d');
+    // мягкая обводка: слегка размываем чёрный слой
+    octx2.filter = 'blur(1.2px)';
+    octx2.globalAlpha = 1;
+    octx2.drawImage(mask, 0, 0);
+    octx2.filter = 'none';
+    octx2.globalAlpha = 1;
+    octx2.drawImage(cv, 0, 0);
+    return outCv;
+  }
+
+  return cv;
+}
+
+function drawSingle(cv, rock, tint, seed) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, seed, tint);
+  const g = ctx.createRadialGradient(256, 256, 40, 256, 256, 300);
+  g.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.10));
+  g.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.drawImage(rock, 0, 0);
+}
+
+function drawCluster(cv, rocks, tint, seed) {
+  const ctx = cv.getContext('2d');
+  drawBackground(ctx, seed, tint);
+  const g = ctx.createRadialGradient(256, 256, 30, 256, 256, 320);
+  g.addColorStop(0, rgb(tint[0], tint[1], tint[2], 0.12));
+  g.addColorStop(1, rgb(tint[0], tint[1], tint[2], 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  const rnd = mulberry32(seed + 77);
+  // россыпь мелких обломков: без крупного камня в центре
+  const spots = [
+    [150, 150, 0.42], [352, 128, 0.38], [398, 300, 0.34],
+    [246, 250, 0.30], [128, 330, 0.32], [300, 400, 0.36],
+    [186, 424, 0.26], [420, 194, 0.22], [92, 236, 0.24], [330, 240, 0.20]
+  ];
+  for (let i = 0; i < spots.length; i++) {
+    const [sx, sy, sc] = spots[i];
+    const rk = rocks[i % rocks.length];
+    ctx.save();
+    ctx.globalAlpha = 0.90;
+    ctx.translate(sx, sy);
+    ctx.rotate(rnd() * 6.2832);
+    const w = SIZE * sc;
+    ctx.drawImage(rk, -w / 2, -w / 2, w, w);
+    ctx.restore();
+  }
+}
+
+function load(src) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+}
+
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('mode') || 'large';
+  const from = +(params.get('from') || 0);
+  const to = +(params.get('to') || (mode === 'large' ? 20 : 50));
+  const isLarge = mode === 'large';
+
+  // семейства пород: серый камень, ржавый, ледяной, тёмный, бурый
+  const FAMILIES = [
+    { base: [152, 148, 142], tint: [170, 172, 176], icy: 0, crackDark: 0.35 },
+    { base: [150, 92, 58],   tint: [220, 130, 80],  icy: 0, crackDark: 0.45 },
+    { base: [126, 162, 190], tint: [130, 190, 235], icy: 1, crackDark: 0.50 },
+    { base: [110, 100, 96],  tint: [150, 150, 160], icy: 0, crackDark: 0.50 },
+    { base: [168, 120, 84],  tint: [210, 150, 100], icy: 0, crackDark: 0.40 }
+  ];
+
+  for (let i = from; i < to; i++) {
+    const fam = FAMILIES[i % FAMILIES.length];
+    const rnd = mulberry32(9000 + i * 977);
+    const R = isLarge ? (188 + rnd() * 40) : (92 + rnd() * 42);
+    const col = fam.base.map(v => clamp(v * (0.86 + rnd() * 0.28), 0, 255));
+
+    const rock = renderRock(5000 + i * 37, col, {
+      R: R,
+      craters: isLarge ? (8 + (i % 6)) : (3 + (i % 5)),
+      icy: fam.icy,
+      crackDark: fam.crackDark,
+      outline: isLarge ? 4 : 2
+    });
+
+    const cv = document.createElement('canvas');
+    cv.width = SIZE; cv.height = SIZE;
+    grid.appendChild(cv);
+    drawSingle(cv, rock, fam.tint, 700 + i * 13);
+
+    const key = (isLarge ? 'meteorite-large-' : 'meteorite-small-') + String(i + 1).padStart(2, '0');
+    ASSETS[key] = cv.toDataURL('image/png');
+  }
+
+  if (location.search.includes('export')) {
+    document.body.innerHTML = '<pre id="data">BEGIN_JSON' + JSON.stringify(ASSETS) + 'END_JSON</pre>';
+  }
+})();
+</script>
+</body>
+</html>

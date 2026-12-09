@@ -63,6 +63,9 @@
     { key: 'castIron',   name: 'Чугун',              cat: 'materials', icon: '🧱', unit: 'т' },
     { key: 'alloys',     name: 'Сплавы',             cat: 'materials', icon: '🛠', unit: 'т' },
     { key: 'titanium',   name: 'Титан',              cat: 'materials', icon: '⚡', unit: 'т' },
+    // Трофеи космической фауны. Название и применение минерала уточним позже.
+    { key: 'chitin',     name: 'Хитин',              cat: 'materials', icon: '🦑', unit: 'т' },
+    { key: 'whaleMineral', name: 'Минерал китов',     cat: 'materials', icon: '💠', unit: 'кг' },
 
     { key: 'electricity', name: 'Электричество',     cat: 'energy', icon: '⚡', unit: 'МВт·ч' },
     { key: 'gasoline',   name: 'Бензин',             cat: 'energy', icon: '⛽', unit: 'т' },
@@ -173,7 +176,10 @@
     { key: 'ocean',       name: 'Океан',                giant: false, hab: 0.75, mass: [3e8, 1e9] },
     { key: 'metal',       name: 'Из руд и металлов',    giant: false, hab: 0.30, mass: [4e8, 1.5e9] },
     { key: 'gasGiant',    name: 'Газовый гигант',       giant: true,  hab: 0.05, mass: [5e9, 2e10] },
-    { key: 'solidGiant',  name: 'Гигант из твёрдых веществ', giant: true, hab: 0.15, mass: [3e9, 1e10] }
+    { key: 'solidGiant',  name: 'Гигант из твёрдых веществ', giant: true, hab: 0.15, mass: [3e9, 1e10] },
+    // ледяной мир: много воды на поверхности, но температура ниже −60 °C.
+    // Появляется не отдельной квотой, а превращением замёрзших океанов/материков.
+    { key: 'frozen',      name: 'Ледяной мир',          giant: false, hab: 0.20, mass: [3e8, 1.2e9] }
   ];
 
   // ---------- Атмосферы ----------
