@@ -2759,6 +2759,11 @@
     return (s.hex % galaxy.cols) + ':' + ((s.hex / galaxy.cols) | 0) + ' · ' + s.q + ':' + s.r;
   }
 
+  function shipTemplateName(s) {
+    const def = GM.SHIPS && GM.SHIPS.SHIP_DEFS[s.template || s.hull];
+    return def ? def.name : (s.name || 'корабль');
+  }
+
   function openScanDialog() {
     if (!scanTarget) return;
     const SHP = GM.SHIPS;
@@ -2833,13 +2838,25 @@
     const m = s.mission;
     const left = m ? Math.max(0, (m.arriveT || 0) - state.t) : 0;
     const status = s.status === 'mission' ? 'на миссии' : 'свободен';
+    const st = SHP.statsOf(s);
+    const moduleRows = (s.modules || []).map(k => {
+      const mod = SHP.MODULES[k];
+      if (!mod) return '<div class="kv"><span>' + k + '</span><b>—</b></div>';
+      return '<div class="kv"><span>' + mod.icon + ' ' + mod.name + '</span><b class="small muted">' +
+        mod.desc + '</b></div>';
+    }).join('');
     let html = '<h2>' + SHP.shipTitle(s) + '</h2>' +
-      '<div class="sub">' + status + '</div>' +
+      '<div class="sub">' + status + ' · шаблон «' + shipTemplateName(s) + '»</div>' +
       '<div class="block">' +
-      '<div class="kv"><span class="muted">Корпус</span><b>' + s.name + '</b></div>' +
-      '<div class="kv"><span class="muted">Модули</span><b>' +
-      (s.modules || []).map(k => (SHP.MODULES[k] ? SHP.MODULES[k].icon + ' ' + SHP.MODULES[k].name : k)).join(', ') +
-      '</b></div>' +
+      '<div class="kv"><span class="muted">Модули</span><b>' + (s.modules || []).length + '</b></div>' +
+      moduleRows +
+      '<div class="kv"><span class="muted">Экипаж</span><b>' + st.crew + '</b></div>' +
+      '<div class="kv"><span class="muted">Трюм</span><b>' + st.cargo + ' т</b></div>' +
+      '<div class="kv"><span class="muted">Топливо</span><b>' + st.fuel + '</b></div>' +
+      '<div class="kv"><span class="muted">Скорость</span><b>×' + st.speedFactor.toFixed(2) + '</b></div>' +
+      (st.weaponSlots || st.shieldSlots
+        ? '<div class="kv"><span class="muted">Слоты</span><b>🛡 ' + st.shieldSlots + ' · ⚔ ' + st.weaponSlots + '</b></div>'
+        : '') +
       '<div class="kv"><span class="muted">Позиция</span><b>' + scanShipPosition(s) + '</b></div>' +
       (m ? '<div class="kv"><span class="muted">Миссия</span><b>' +
         (m.type === 'scan' ? 'сканирование ' + m.q + ':' + m.r : m.type) + '</b></div>' +
@@ -3312,14 +3329,14 @@
     }
     html += '</div>';
 
-    // корабли: постройка разведчиков (нужен космопорт)
+    // корабли, модули и шаблоны (нужен космопорт)
     if (GM.SHIPS) {
       const SHP = GM.SHIPS;
       const docked = (state.ships || []).filter(s => s.owner === 0 && s.planetId === pid);
       const hasPort = (col.buildings.spaceport || 0) > 0;
       html += '<h3>Корабли</h3>';
       if (!hasPort) {
-        html += '<div class="small muted">Нужен космопорт, чтобы строить корабли.</div>';
+        html += '<div class="small muted">Нужен космопорт, чтобы строить корабли и исследовать модули.</div>';
       } else {
         for (const s of docked) {
           const busy = s.status === 'mission';
@@ -3331,16 +3348,67 @@
             '<button class="act" data-act="shipcard" data-ship="' + s.id + '">Карточка</button>' +
             '</div>';
         }
-        if (!docked.length) html += '<div class="small muted">Разведчиков пока нет.</div>';
-        const chk = SHP.canBuild(state, col);
-        const def = SHP.SHIP_DEFS.scout;
-        const costStr = Object.keys(def.cost).map(k => D.RES_BY_KEY[k].name + ' ' + def.cost[k]).join(', ');
-        html += '<div class="build-row">' +
-          '<span class="bicon">🛰</span>' +
-          '<span class="bname">Построить разведчика<div class="bcost">' + costStr + ' · сразу</div></span>' +
-          '<button class="act' + (chk.ok ? ' primary' : '') + '" data-act="buildship"' +
-          (chk.ok ? '' : ' disabled title="' + chk.why + '"') + '>+</button>' +
-          '</div>';
+        if (!docked.length) html += '<div class="small muted">Кораблей пока нет.</div>';
+
+        // исследования модулей
+        html += '<h3>Модули кораблей</h3>' +
+          '<div class="small muted" style="margin-bottom:6px">Исследования: <b>' + fmt(state.player.research || 0) + '</b> очк. ' +
+          'Изученные модули можно ставить в шаблоны.</div>';
+        for (const mk of SHP.MODULE_ORDER) {
+          const mod = SHP.MODULES[mk];
+          const known = SHP.isModuleResearched(state, mk);
+          const can = !known && (state.player.research || 0) + 1e-9 >= mod.research;
+          html += '<div class="build-row">' +
+            '<span class="bicon">' + mod.icon + '</span>' +
+            '<span class="bname">' + mod.name + '<div class="bcost">' + mod.group + ' · ' + mod.desc + '</div></span>' +
+            (known
+              ? '<span class="tag ok">изучен</span>'
+              : '<button class="act' + (can ? ' primary' : '') + '" data-act="researchmod" data-key="' + mk + '"' +
+                (can ? '' : ' disabled title="Нужно ' + mod.research + ' очк. исследований"') + '>' +
+                mod.research + ' очк.</button>') +
+            '</div>';
+        }
+
+        // шаблоны кораблей
+        html += '<h3>Шаблоны кораблей</h3>' +
+          '<div class="small muted" style="margin-bottom:6px">Шаблон собирается из изученных модулей. ' +
+          'По готовому шаблону можно строить корабли.</div>';
+        for (const info of SHP.templatesOf(state)) {
+          const def = info.def;
+          const modChips = info.modules.map(m => {
+            const mm = m.mod || {};
+            return '<span class="tag ' + (m.researched ? 'ok' : '') + '" style="margin-right:4px">' +
+              (m.researched ? '✓' : '••') + ' ' + (mm.icon || '') + ' ' + (mm.name || m.key) + '</span>';
+          }).join('');
+          const st = info.stats;
+          const statLine = 'экипаж ' + st.crew + ' · трюм ' + st.cargo + ' · топливо ' + st.fuel +
+            (st.weaponSlots || st.shieldSlots ? ' · 🛡 ' + st.shieldSlots + ' / ⚔ ' + st.weaponSlots : '');
+          if (info.assembled) {
+            const chk = SHP.canBuild(state, col, def.key);
+            const costStr = Object.keys(def.cost).map(k => D.RES_BY_KEY[k].name + ' ' + def.cost[k]).join(', ');
+            html += '<div class="build-row" style="flex-wrap:wrap">' +
+              '<span class="bicon">🧩</span>' +
+              '<span class="bname">' + def.name + ' <span class="tag ok">шаблон</span>' +
+              '<div class="bcost">' + statLine + '</div>' +
+              '<div style="margin-top:3px">' + modChips + '</div>' +
+              '<div class="bcost">постройка: ' + costStr + ' · сразу</div></span>' +
+              '<button class="act' + (chk.ok ? ' primary' : '') + '" data-act="buildship" data-template="' + def.key + '"' +
+              (chk.ok ? '' : ' disabled title="' + chk.why + '"') + '>Построить</button>' +
+              '</div>';
+          } else {
+            const chk = SHP.canAssemble(state, def.key);
+            const costStr = Object.keys(def.assembly || {}).map(k => D.RES_BY_KEY[k].name + ' ' + def.assembly[k]).join(', ') || 'бесплатно';
+            html += '<div class="build-row" style="flex-wrap:wrap">' +
+              '<span class="bicon">🧩</span>' +
+              '<span class="bname">' + def.name + ' <span class="tag">не собран</span>' +
+              '<div class="bcost">' + statLine + '</div>' +
+              '<div style="margin-top:3px">' + modChips + '</div>' +
+              '<div class="bcost">сборка: ' + costStr + '</div></span>' +
+              '<button class="act' + (chk.ok ? ' primary' : '') + '" data-act="assemble" data-key="' + def.key + '"' +
+              (chk.ok ? '' : ' disabled title="' + chk.why + '"') + '>Собрать</button>' +
+              '</div>';
+          }
+        }
       }
     }
 
@@ -3554,6 +3622,7 @@
       '<p class="small">Выберите гекс на карте — откроется список звёзд и планет. Клик по планете в системе открывает окно действий: «Осмотреть планету», «Колонизация» (или «Моя колония») и «Карточка». Клик по звезде — «Осмотреть звезду» или «Карточка звезды».</p>' +
       '<p class="small">Свободную планету можно заселить (нужны технология «Колонизация» и космопорт). Планеты других фракций — только по договорённости или силой.</p>' +
       '<p class="small">В колонии стройте жильё, шахты, фермы, водозаборы и электростанции. Заводы перерабатывают сырьё, лаборатории дают исследования.</p>' +
+      '<p class="small">С космопортом открываются «Модули кораблей»: исследуйте двигатель, сканер, топливный бак, жилой модуль, склад и модуль вооружения, затем соберите из них шаблон и постройте корабль.</p>' +
       '<p class="small">Время идёт само. Скорость меняется кнопками в правом верхнем углу: 1× — реальное время (день = 24 часа), 3600× — секунда за час, удобно для проверки.</p>' +
       '<p class="small">Чёрные дыры: кольца 1–2 уничтожают корабли, кольцо 3 — орбитальная зона с тёмной материей и энергией.</p>');
   }
@@ -3565,9 +3634,24 @@
 
     if (act === 'buildship') {
       const col = state.colonies.get(panelPlanet);
-      const r = GM.SHIPS.build(state, col);
+      const key = el.dataset.template || 'scout';
+      const r = GM.SHIPS.build(state, col, key);
       if (!r.ok) toast(r.why);
       else { toast('Построен ' + r.ship.name + ' #' + r.ship.id); renderPanel(); }
+      updateHud();
+      return;
+    }
+    if (act === 'researchmod') {
+      const r = GM.SHIPS.researchModule(state, el.dataset.key);
+      if (!r.ok) toast(r.why);
+      else { toast('Изучен модуль: ' + r.mod.name); renderPanel(); }
+      updateHud();
+      return;
+    }
+    if (act === 'assemble') {
+      const r = GM.SHIPS.assemble(state, el.dataset.key);
+      if (!r.ok) toast(r.why);
+      else { toast('Собран шаблон: ' + r.def.name); renderPanel(); }
       updateHud();
       return;
     }
@@ -3888,6 +3972,7 @@
   };
   let quick = null;
   let quickBusy = false;
+  let adminDemo = false;          // «Админ тест»: сразу показать космопорт и модули
 
   function planetColors(p) {
     return PLANET_COLORS[p.typeKey] || ['#9fb3c8', '#334155'];
@@ -4028,10 +4113,16 @@
     setTimeout(() => {
       if (token !== q.token) return;
       GM.foundPlayerHome(q.state, planet);
+      const demo = adminDemo && GM.SHIPS ? GM.SHIPS.setupDemo(q.state) : null;
+      adminDemo = false;
       $('settle').classList.add('hidden');
       quick = null;
       beginWorld(q.state);
-      showHomeOrbit(planet.id, 600);
+      if (demo && demo.ok) {
+        openColony(demo.colony.planetId);
+      } else {
+        showHomeOrbit(planet.id, 600);
+      }
     }, 3050);
   }
 
@@ -4129,6 +4220,7 @@
   function startAdminWorld() {
     if (quickBusy) return;
     if (quick) { quick.token++; quick = null; }
+    adminDemo = true;
     $('worldStart').classList.add('hidden');
     $('settle').classList.add('hidden');
     closeModal();
@@ -4182,7 +4274,19 @@
   $('menuAdmin').onclick = startAdminWorld;
 
   $('viewDemo').onclick = () => {
-    if (!state || !GM.TRAVEL || hexViewIdx < 0) return;
+    if (!state) return;
+    if (GM.SHIPS) {
+      const demo = GM.SHIPS.setupDemo(state);
+      if (demo.ok) {
+        state.speed = 600;
+        speedButtons();
+        openColony(demo.colony.planetId);
+        toast('Демо: космопорт, модули и шаблоны готовы');
+        updateHud();
+        return;
+      }
+    }
+    if (!GM.TRAVEL || hexViewIdx < 0) return;
     const made = GM.TRAVEL.spawnDemoFleets(state, hexViewIdx, 3);
     state.speed = 600;
     speedButtons();
