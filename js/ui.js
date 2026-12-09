@@ -984,6 +984,44 @@
     }
   }
 
+  function drawScanObjects(hexIdx, cx, cy, R) {
+    if (!GM.SHIPS) return;
+    const found = state.hexFound || {};
+    const prefix = hexIdx + ':';
+    for (const key in found) {
+      if (key.indexOf(prefix) !== 0) continue;
+      const o = found[key];
+      if (!o || !o.cell) continue;
+      const cellP = axialToScreen(o.cell.q, o.cell.r, R, cx, cy);
+      const sp = projectPoint(cellP.x, cellP.y, cx, cy);
+      const rr = R * 0.05 * hexZoom;
+      if (o.kind === 'wreck') {
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(0.4);
+        ctx.strokeStyle = 'rgba(150,235,225,0.85)';
+        ctx.lineWidth = Math.max(1, rr * 0.3);
+        ctx.beginPath();
+        ctx.moveTo(-rr, -rr * 0.4);
+        ctx.lineTo(rr * 0.2, 0);
+        ctx.lineTo(-rr, rr * 0.4);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, rr * 1.1, 0, 6.2832);
+        ctx.strokeStyle = 'rgba(120,220,210,0.35)';
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        const ornd = GEN.rngFor(galaxy.seed, 'scanfx', hexIdx, o.cell.q, o.cell.r);
+        drawRock(sp.x, sp.y, rr, ornd, true);
+      }
+      ctx.fillStyle = 'rgba(90,235,225,0.9)';
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y - rr * 1.6, 1.8, 0, 6.2832);
+      ctx.fill();
+    }
+  }
+
   const shipSpriteCache = new Map();
 
   function shipSprite(hull, color) {
@@ -1258,6 +1296,30 @@
       }
     }
 
+    // изученные клетки — слабый бирюзовый свет
+    if (GM.SHIPS) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      for (let q = -HEX_VIEW_RINGS; q <= HEX_VIEW_RINGS; q++) {
+        for (let r = -HEX_VIEW_RINGS; r <= HEX_VIEW_RINGS; r++) {
+          if (Math.abs(q + r) > HEX_VIEW_RINGS) continue;
+          if (!GM.SHIPS.isScanned(state, hexIdx, q, r)) continue;
+          const p = axialToScreen(q, r, R, cx, cy);
+          const pts = hexCornersFlat(p.x, p.y, R * 0.96);
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < 6; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(80,225,215,0.10)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(95,240,230,0.30)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     // туманное кольцо: 24 гекса (по 4 на сторону, без углов)
     const outer = buildOuterRing(cx, cy, R);
     const cellKey = (q, r) => q + ',' + r;
@@ -1321,6 +1383,7 @@
 
     if (kind === D.KIND.NEBULA || kind === D.KIND.METEOR) {
       drawHexObjects(hexIdx, cx, cy, R);
+      drawScanObjects(hexIdx, cx, cy, R);
       drawHexLabels(cx, cy);
       drawFleetMarkers(cx, cy, R);
       return;
@@ -1403,6 +1466,7 @@
       hexStarHits.push({ x: p.x, y: p.y, r: sr * 2.2, starIdx: sIdx });
     }
 
+    drawScanObjects(hexIdx, cx, cy, R);
     drawHexLabels(cx, cy);
     drawFleetMarkers(cx, cy, R);
   }
@@ -2657,15 +2721,139 @@
   }
 
   function openHexCellCard(q, r) {
-    const col = hexViewIdx % galaxy.cols;
-    const row = (hexViewIdx / galaxy.cols) | 0;
-    const html = '<h2>Пустой гекс</h2>' +
+    const hex = hexViewIdx;
+    const col = hex % galaxy.cols;
+    const row = (hex / galaxy.cols) | 0;
+    const SHP = GM.SHIPS;
+    const scanned = SHP ? SHP.isScanned(state, hex, q, r) : false;
+    const found = SHP ? SHP.foundAt(state, hex, q, r) : null;
+
+    let html = '<h2>' + (scanned ? 'Изученный гекс' : 'Пустой гекс') + '</h2>' +
       '<div class="sub">Клетка ' + q + ':' + r + ' · большой гекс ' + col + ':' + row + '</div>' +
       '<div class="block">' +
-      '<div class="kv"><span class="muted">Содержимое</span><b>пусто</b></div>' +
+      '<div class="kv"><span class="muted">Содержимое</span><b>' +
+      (found ? (found.kind === 'wreck' ? 'обломки' : 'метеориты') : 'пусто') + '</b></div>' +
       '<div class="kv"><span class="muted">Координаты</span><b>' + q + ':' + r + '</b></div>' +
-      '</div>' +
-      '<div class="small muted" style="margin-top:8px">Сюда можно будет отправлять корабли и строить объекты.</div>';
+      '<div class="kv"><span class="muted">Статус</span><b>' + (scanned ? 'изучен' : 'не изучен') + '</b></div>' +
+      (found ? '<div class="kv"><span class="muted">Найдено</span><b>' +
+        (D.RES_BY_KEY[found.resource] ? D.RES_BY_KEY[found.resource].name : found.resource) +
+        ' · ' + Math.round(found.amount) + '</b></div>' : '') +
+      '</div>';
+
+    if (SHP && !scanned) {
+      html += '<div class="popup-actions">' +
+        '<button class="big" data-act="scanopen" data-hex="' + hex + '" data-q="' + q + '" data-r="' + r + '">📡 Сканировать гекс</button>' +
+        '</div>';
+    } else if (SHP) {
+      html += '<div class="small muted" style="margin-top:8px">Гекс изучен: корабли ходят здесь быстрее' +
+        (found ? ', объекты видны только вам.' : '.') + '</div>';
+    }
+    openModal(html);
+  }
+
+  // ---------- Разведка: выбор корабля ----------
+  let scanTarget = null;   // { hex, q, r, shipId }
+
+  function scanShipPosition(s) {
+    if (s.hex == null || s.hex < 0) return '—';
+    return (s.hex % galaxy.cols) + ':' + ((s.hex / galaxy.cols) | 0) + ' · ' + s.q + ':' + s.r;
+  }
+
+  function openScanDialog() {
+    if (!scanTarget) return;
+    const SHP = GM.SHIPS;
+    const free = SHP.freeScanShips(state);
+    const picked = scanTarget.shipId != null ? state.ships.find(s => s.id === scanTarget.shipId) : null;
+
+    let html = '<h2>Сканировать гекс</h2>' +
+      '<div class="sub">Большой гекс ' + (scanTarget.hex % galaxy.cols) + ':' + ((scanTarget.hex / galaxy.cols) | 0) +
+      ' · клетка ' + scanTarget.q + ':' + scanTarget.r + '</div>';
+
+    if (!free.length) {
+      html += '<div class="small muted" style="margin:10px 0">Нет свободных кораблей со сканером. ' +
+        'Постройте разведчика в колонии с космопортом.</div>';
+    } else {
+      html += '<div class="block">';
+      for (const s of free) {
+        const sel = picked && picked.id === s.id;
+        const hours = SHP.hoursBetween(state, s, scanTarget.hex, scanTarget.q, scanTarget.r);
+        html += '<div class="build-row">' +
+          '<span class="bicon">🛰</span>' +
+          '<span class="bname">' + SHP.shipTitle(s) + '<div class="bcost">' + scanShipPosition(s) +
+          ' · ' + hours.toFixed(1) + ' ч</div></span>' +
+          '<button class="act' + (sel ? ' primary' : '') + '" data-act="scanship" data-ship="' + s.id + '">' +
+          (sel ? '✓' : 'Выбрать') + '</button>' +
+          '</div>';
+      }
+      html += '</div>';
+    }
+
+    const hours = picked ? SHP.hoursBetween(state, picked, scanTarget.hex, scanTarget.q, scanTarget.r) : 0;
+    html += '<div class="popup-actions" style="flex-wrap:wrap">' +
+      '<button class="big" data-act="scanconfirm"' + (picked ? '' : ' disabled') + '>' +
+      (picked ? 'Отправить флот · ' + hours.toFixed(1) + ' ч' : 'Отправить флот') + '</button>' +
+      '<button class="big ghost" data-act="scanbusy">Другие</button>' +
+      '<button class="big ghost" data-act="closemodal">Отмена</button>' +
+      '</div>';
+    openModal(html);
+  }
+
+  function openBusyShips() {
+    const SHP = GM.SHIPS;
+    const busy = SHP.busyShips(state);
+    let html = '<h2>Занятые корабли</h2>' +
+      '<div class="sub">Можно завершить миссию и освободить корабль</div>';
+    if (!busy.length) {
+      html += '<div class="small muted" style="margin:10px 0">Все корабли свободны.</div>';
+    } else {
+      html += '<div class="block">';
+      for (const s of busy) {
+        const m = s.mission || {};
+        const left = Math.max(0, (m.arriveT || 0) - state.t);
+        html += '<div class="build-row">' +
+          '<span class="bicon">🛰</span>' +
+          '<span class="bname">' + SHP.shipTitle(s) + '<div class="bcost">' +
+          (m.type === 'scan' ? 'сканирование' : 'миссия') + ' · осталось ' + left.toFixed(1) + ' ч</div></span>' +
+          '<button class="act" data-act="shipcard" data-ship="' + s.id + '">Карточка</button>' +
+          '</div>';
+      }
+      html += '</div>';
+    }
+    html += '<div class="popup-actions">' +
+      '<button class="big ghost" data-act="scanopen">← К выбору</button>' +
+      '<button class="big ghost" data-act="closemodal">Закрыть</button>' +
+      '</div>';
+    openModal(html);
+  }
+
+  function openShipCard(id) {
+    const SHP = GM.SHIPS;
+    const s = (state.ships || []).find(x => x.id === id);
+    if (!s) return;
+    const m = s.mission;
+    const left = m ? Math.max(0, (m.arriveT || 0) - state.t) : 0;
+    const status = s.status === 'mission' ? 'на миссии' : 'свободен';
+    let html = '<h2>' + SHP.shipTitle(s) + '</h2>' +
+      '<div class="sub">' + status + '</div>' +
+      '<div class="block">' +
+      '<div class="kv"><span class="muted">Корпус</span><b>' + s.name + '</b></div>' +
+      '<div class="kv"><span class="muted">Модули</span><b>' +
+      (s.modules || []).map(k => (SHP.MODULES[k] ? SHP.MODULES[k].icon + ' ' + SHP.MODULES[k].name : k)).join(', ') +
+      '</b></div>' +
+      '<div class="kv"><span class="muted">Позиция</span><b>' + scanShipPosition(s) + '</b></div>' +
+      (m ? '<div class="kv"><span class="muted">Миссия</span><b>' +
+        (m.type === 'scan' ? 'сканирование ' + m.q + ':' + m.r : m.type) + '</b></div>' +
+        '<div class="kv"><span class="muted">Осталось</span><b>' + left.toFixed(1) + ' ч</b></div>' : '') +
+      '</div>';
+
+    if (m) {
+      html += '<div class="popup-actions">' +
+        '<button class="big" data-act="stopship" data-ship="' + s.id + '">Завершить миссию и остановиться</button>' +
+        '<button class="big ghost" data-act="closemodal">Закрыть</button>' +
+        '</div>';
+    } else {
+      html += '<div class="popup-actions"><button class="big ghost" data-act="closemodal">Закрыть</button></div>';
+    }
     openModal(html);
   }
 
@@ -3124,6 +3312,38 @@
     }
     html += '</div>';
 
+    // корабли: постройка разведчиков (нужен космопорт)
+    if (GM.SHIPS) {
+      const SHP = GM.SHIPS;
+      const docked = (state.ships || []).filter(s => s.owner === 0 && s.planetId === pid);
+      const hasPort = (col.buildings.spaceport || 0) > 0;
+      html += '<h3>Корабли</h3>';
+      if (!hasPort) {
+        html += '<div class="small muted">Нужен космопорт, чтобы строить корабли.</div>';
+      } else {
+        for (const s of docked) {
+          const busy = s.status === 'mission';
+          html += '<div class="build-row">' +
+            '<span class="bicon">🛰</span>' +
+            '<span class="bname">' + SHP.shipTitle(s) + '<div class="bcost">' +
+            (busy ? 'на миссии' : 'свободен') + ' · ' +
+            (SHP.hasScanner(s) ? '📡 сканер' : 'без сканера') + '</div></span>' +
+            '<button class="act" data-act="shipcard" data-ship="' + s.id + '">Карточка</button>' +
+            '</div>';
+        }
+        if (!docked.length) html += '<div class="small muted">Разведчиков пока нет.</div>';
+        const chk = SHP.canBuild(state, col);
+        const def = SHP.SHIP_DEFS.scout;
+        const costStr = Object.keys(def.cost).map(k => D.RES_BY_KEY[k].name + ' ' + def.cost[k]).join(', ');
+        html += '<div class="build-row">' +
+          '<span class="bicon">🛰</span>' +
+          '<span class="bname">Построить разведчика<div class="bcost">' + costStr + ' · сразу</div></span>' +
+          '<button class="act' + (chk.ok ? ' primary' : '') + '" data-act="buildship"' +
+          (chk.ok ? '' : ' disabled title="' + chk.why + '"') + '>+</button>' +
+          '</div>';
+      }
+    }
+
     // профиль завода
     if ((col.buildings.factory || 0) > 0) {
       html += '<h3>Профиль завода</h3><select data-act="recipe">';
@@ -3342,6 +3562,80 @@
   function handleAction(act, el) {
     if (!state) return;
     const pid = el.dataset.pid ? Number(el.dataset.pid) : null;
+
+    if (act === 'buildship') {
+      const col = state.colonies.get(panelPlanet);
+      const r = GM.SHIPS.build(state, col);
+      if (!r.ok) toast(r.why);
+      else { toast('Построен ' + r.ship.name + ' #' + r.ship.id); renderPanel(); }
+      updateHud();
+      return;
+    }
+    if (act === 'shipcard') {
+      openShipCard(Number(el.dataset.ship));
+      return;
+    }
+    if (act === 'scanopen') {
+      const hex = el.dataset.hex != null ? Number(el.dataset.hex) : hexViewIdx;
+      const q = el.dataset.q != null ? Number(el.dataset.q) : (scanTarget ? scanTarget.q : 0);
+      const r = el.dataset.r != null ? Number(el.dataset.r) : (scanTarget ? scanTarget.r : 0);
+      scanTarget = { hex: hex, q: q, r: r, shipId: null };
+      openScanDialog();
+      return;
+    }
+    if (act === 'scanship') {
+      if (!scanTarget) return;
+      scanTarget.shipId = Number(el.dataset.ship);
+      openScanDialog();
+      return;
+    }
+    if (act === 'scanconfirm') {
+      if (!scanTarget || scanTarget.shipId == null) return;
+      const res = GM.SHIPS.sendScan(state, scanTarget.shipId, scanTarget.hex, scanTarget.q, scanTarget.r);
+      if (!res.ok) { toast(res.why); return; }
+      toast('Разведчик отправлен · ' + res.hours.toFixed(1) + ' ч');
+      closeModal();
+      if (panelMode === 'hex') renderPanel();
+      updateHud();
+      return;
+    }
+    if (act === 'scanbusy') {
+      openBusyShips();
+      return;
+    }
+    if (act === 'stopship') {
+      const res = GM.SHIPS.stop(state, Number(el.dataset.ship));
+      if (!res.ok) { toast(res.why); return; }
+      toast('Миссия завершена, корабль свободен');
+      if (scanTarget) {
+        const t = scanTarget;
+        openModal('<h2>Корабль свободен</h2>' +
+          '<div class="sub">' + GM.SHIPS.shipTitle(res.ship) + ' остановлен</div>' +
+          '<div class="small muted" style="margin:10px 0">Отправить его сканировать гекс ' +
+          (t.hex % galaxy.cols) + ':' + ((t.hex / galaxy.cols) | 0) + ' · клетка ' + t.q + ':' + t.r + '?</div>' +
+          '<div class="popup-actions">' +
+          '<button class="big" data-act="shipsendstopped" data-ship="' + res.ship.id + '">Отправить сканировать</button>' +
+          '<button class="big ghost" data-act="closemodal">Позже</button>' +
+          '</div>');
+      } else {
+        closeModal();
+      }
+      updateHud();
+      return;
+    }
+    if (act === 'shipsendstopped') {
+      if (!scanTarget) return;
+      const res = GM.SHIPS.sendScan(state, Number(el.dataset.ship), scanTarget.hex, scanTarget.q, scanTarget.r);
+      if (!res.ok) { toast(res.why); return; }
+      toast('Разведчик отправлен · ' + res.hours.toFixed(1) + ' ч');
+      closeModal();
+      updateHud();
+      return;
+    }
+    if (act === 'closemodal') {
+      closeModal();
+      return;
+    }
 
     if (act === 'build') {
       const col = state.colonies.get(panelPlanet);
@@ -4115,9 +4409,8 @@
           if (cell.q === sp[0] && cell.r === sp[1]) { openSystem(starList[i]); return; }
         }
 
-        // клик по клетке мини-сетки — карточка только в пустом гексе
-        const emptyHex = galaxy.kind[hexViewIdx] === D.KIND.STAR && starList.length === 0;
-        if (emptyHex && Math.max(Math.abs(cell.q), Math.abs(cell.r), Math.abs(cell.q + cell.r)) <= HEX_VIEW_RINGS) {
+        // клик по клетке мини-сетки — карточка гекса (звёзды обработаны выше)
+        if (Math.max(Math.abs(cell.q), Math.abs(cell.r), Math.abs(cell.q + cell.r)) <= HEX_VIEW_RINGS) {
           openHexCellCard(cell.q, cell.r);
         }
       } else if (viewMode === 'system') {

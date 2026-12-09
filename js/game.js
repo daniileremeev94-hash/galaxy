@@ -12,6 +12,7 @@
   const TRAVEL = (typeof module === 'object' && module.exports) ? require('./travel.js') : root.TRAVEL;
   const BIO = (typeof module === 'object' && module.exports) ? require('./biosphere.js') : root.BIOSPHERE;
   const FAUNA = (typeof module === 'object' && module.exports) ? require('./fauna.js') : root.FAUNA;
+  const SHIPS = (typeof module === 'object' && module.exports) ? require('./ships.js') : root.SHIPS;
   const CFG = D.CONFIG;
 
   const BOT_A = [
@@ -75,8 +76,11 @@
         maxPop: 0, repLost: 0, decisions: 0
       },
       flags: { aiInheritOffered: true },
-      hexMined: {}
+      hexMined: {},
+      shipEvents: []
     };
+
+    if (SHIPS) SHIPS.ensure(state);
 
     for (const r of D.RESOURCES) state.player.res[r.key] = 0;
     state.player.res.wood = 140;
@@ -590,6 +594,12 @@
       processTravelEvents(state);
     }
 
+    // корабли игрока: миссии разведки
+    if (SHIPS) {
+      const shipEvs = SHIPS.tick(state);
+      if (shipEvs && shipEvs.length) state.shipEvents = (state.shipEvents || []).concat(shipEvs);
+    }
+
     // ИИ
     botTick(state, dt);
 
@@ -964,6 +974,10 @@
       scoreHistory: state.scoreHistory,
       stats: state.stats,
       hexMined: state.hexMined,
+      ships: state.ships || [],
+      scanned: state.scanned || {},
+      hexFound: state.hexFound || {},
+      shipId: state._shipId || 0,
       fauna: state.fauna
     };
   }
@@ -995,6 +1009,11 @@
     state.scoreHistory = save.scoreHistory || [];
     state.stats = save.stats || state.stats;
     state.hexMined = save.hexMined || {};
+    state.ships = save.ships || [];
+    state.scanned = save.scanned || {};
+    state.hexFound = save.hexFound || {};
+    state._shipId = save.shipId || 0;
+    if (SHIPS) SHIPS.ensure(state);
     if (save.fauna) state.fauna = save.fauna;
     reindex(state);
     return state;
@@ -1021,7 +1040,7 @@
     createGame, startGame, advance, serialize, deserialize,
     foundPlayerHome,
     build, colonize, canColonize, canBuild, buyTech,
-    sendFleet, TRAVEL,
+    sendFleet, TRAVEL, SHIPS,
     requestPermission, forceCapture,
     colonyAt, ownerOf, factionName, factionColor, relation, changeRelation,
     playerColonies, scoreOf, playerStats, netRates, incomeRates,
