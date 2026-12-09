@@ -1810,7 +1810,7 @@
     const count = large ? 20 : 50;
     const idx = 1 + (((o.id * 13 + hexIdx * 7) % count) + count) % count;
     const dir = large ? 'large' : 'small';
-    const file = 'meteorite-' + dir + '-' + (idx < 10 ? '0' + idx : idx) + '.png';
+    const file = 'meteorite-' + dir + '-' + (idx < 10 ? '0' + idx : idx) + '.webp';
     drawCardBackdrop(c, S, 700 + o.id * 53 + hexIdx * 11, [170, 172, 176]);
     const e = spriteEntry('sprites/meteorites/' + dir + '/' + file);
     const draw = function () { if (e.ready) c.drawImage(e.img, 0, 0, S, S); };
@@ -1819,10 +1819,10 @@
 
   // ---------- Фон системы: чистые обои из art/итоговые объекты/wallpapers ----------
   const SYS_BG_SRC = {
-    blue: 'bg/bg-blue.png',
-    teal: 'bg/bg-teal.png',
-    violet: 'bg/bg-violet.png',
-    amber: 'bg/bg-amber.png'
+    blue: 'bg/bg-blue.webp',
+    teal: 'bg/bg-teal.webp',
+    violet: 'bg/bg-violet.webp',
+    amber: 'bg/bg-amber.webp'
   };
   const sysBgCache = new Map();
 
@@ -1999,7 +1999,7 @@
     const dir = m.typeKey;
     let n = 1 + ((m.id * 7 + 3) % 24);
     const nn = n < 10 ? '0' + n : '' + n;
-    return 'sprites/moons/' + dir + '/moon-' + dir + '-' + nn + '.png';
+    return 'sprites/moons/' + dir + '/moon-' + dir + '-' + nn + '.webp';
   }
 
   // атмосфера спутника: только у крупных (больше Луны)

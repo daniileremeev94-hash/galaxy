@@ -67,7 +67,7 @@
 
   function spriteFile(dir, n) {
     n = 1 + ((n % 24) + 24) % 24;
-    return dir + '-' + (n < 10 ? '0' + n : n) + '.png';
+    return dir + '-' + (n < 10 ? '0' + n : n) + '.webp';
   }
 
   function spritePath(p) {
