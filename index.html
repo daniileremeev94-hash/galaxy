@@ -70,6 +70,7 @@
       <button class="big" id="menuPlay"><span data-i18n="play">Играть</span><span class="big-sub" data-i18n="days">100 дней</span></button>
       <button class="big ghost" id="menuSolo" data-i18n="solo">Одиночный мир</button>
       <button class="big ghost" id="menuAdmin"><span data-i18n="admin">Админ тест</span><span class="big-sub" data-i18n="adminSub">каждый раз с нуля</span></button>
+      <button class="big ghost" id="menuTribe">Племя · прототип</button>
       <button class="big ghost" id="menuHow" data-i18n="how">Как играть</button>
     </div>
     <div class="langs" id="langs"></div>
@@ -138,6 +139,24 @@
 
 <div id="crash"></div>
 
+<!-- Племя: докосмическая эра -->
+<div id="tribe" class="tribe hidden">
+  <div class="tr-head">
+    <div class="tr-brand">ПЛЕМЯ <span id="trDay">День 1</span></div>
+    <div class="tr-meta"><span id="trClock">00:00</span> · <span id="trSeason">Лето</span> · <span id="trHappy">☺ 60</span></div>
+    <div class="tr-speeds" id="trSpeeds"></div>
+    <div class="tr-head-actions">
+      <button class="tr-icon-btn" id="trReset" title="Начать заново">⟲</button>
+      <button class="tr-icon-btn" id="trClose" title="Закрыть">✕</button>
+    </div>
+  </div>
+  <div class="tr-body">
+    <div class="tr-col" id="trStats"></div>
+    <div class="tr-col" id="trJobs"></div>
+    <div class="tr-col tr-col-wide" id="trSide"></div>
+  </div>
+</div>
+
 <div id="loading" class="loading hidden"><div class="loading-inner"><div class="spinner"></div><span>Создаём мир…</span></div></div>
 
 <script>
@@ -153,6 +172,8 @@
 <script src="js/i18n.js"></script>
 <script src="js/travel.js"></script>
 <script src="js/ships.js"></script>
+<script src="js/tribe.js"></script>
+<script src="js/tribe-ui.js"></script>
 <script src="js/biosphere.js"></script>
 <script src="js/fauna.js"></script>
 <script src="js/game.js"></script>

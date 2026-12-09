@@ -4,7 +4,7 @@
   "private": true,
   "description": "Галактика 14400 — прототип космической стратегии на карте из гексов",
   "scripts": {
-    "test": "node test/check.js && node test/checkids.js && node test/uismoke.js && node test/anim-smoke.js && node test/consistency.js && node test/sim.js",
+    "test": "node test/check.js && node test/checkids.js && node test/uismoke.js && node test/anim-smoke.js && node test/consistency.js && node test/sim.js && node test/tribe.js",
     "test:core": "node test/check.js",
     "test:ids": "node test/checkids.js",
     "test:ui": "node test/uismoke.js",
