@@ -1069,3 +1069,115 @@ td.bad { color: var(--bad); }
 @media (max-width: 720px) {
   .tr-body { grid-template-columns: 1fr; }
 }
+
+/* ---------- Племя: планета и поселения ---------- */
+.tribe .tr-body {
+  display: grid;
+  grid-template-columns: 280px minmax(260px, 1fr) 360px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 12px;
+  overflow: hidden;
+}
+.tr-panel { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.tr-left { grid-column: 1; grid-row: 1; }
+.tr-right { grid-column: 3; grid-row: 1; }
+.tr-center {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 0;
+  position: relative;
+}
+.tr-bottom {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 12px;
+  max-height: 250px;
+}
+.tr-bottom .tr-card { min-height: 0; display: flex; flex-direction: column; }
+.tr-research { overflow-y: auto; }
+.tr-chronicle .tr-log { max-height: none; flex: 1 1 auto; }
+
+.tr-planet {
+  position: relative;
+  width: min(46vh, 420px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(120, 220, 255, 0.30), transparent 46%),
+    radial-gradient(circle at 64% 70%, rgba(70, 150, 115, 0.45), transparent 58%),
+    radial-gradient(circle at 50% 50%, #1b4a5e 0%, #0d2b3d 56%, #071823 100%);
+  box-shadow: 0 0 70px rgba(40, 150, 200, 0.22), inset -22px -30px 60px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(120, 200, 255, 0.18);
+}
+.tr-planet::after {
+  content: "";
+  position: absolute;
+  inset: 8%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 28% 62%, rgba(90, 160, 120, 0.35), transparent 30%),
+    radial-gradient(circle at 70% 36%, rgba(90, 140, 170, 0.30), transparent 26%);
+  filter: blur(2px);
+  pointer-events: none;
+}
+.tr-planet-name { color: var(--muted); font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; }
+
+.tr-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: rgba(6, 14, 24, 0.86);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 2;
+}
+.tr-marker:hover { border-color: rgba(120, 170, 255, 0.5); }
+.tr-marker.own { border-color: rgba(86, 216, 255, 0.55); }
+.tr-marker.other { border-color: rgba(255, 180, 90, 0.35); opacity: 0.9; }
+.tr-marker.on { box-shadow: 0 0 0 2px rgba(86, 216, 255, 0.45), 0 0 18px rgba(86, 216, 255, 0.35); }
+.tr-marker-icon { font-size: 17px; line-height: 1; }
+.tr-marker-name { font-weight: 600; }
+.tr-marker-pop { color: var(--accent); font-size: 10px; }
+.tr-marker-pop::before { content: "👥 "; }
+
+.tr-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.tr-hint-icon { font-size: 40px; }
+.tr-settle-name { font-size: 15px; font-weight: 600; margin: 2px 0 8px; }
+.tr-cap { color: var(--muted); font-size: 10px; margin-left: 3px; }
+.tr-layer { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(120, 170, 255, 0.1); }
+
+@media (max-width: 1100px) {
+  .tribe .tr-body { grid-template-columns: 1fr; grid-template-rows: auto; overflow-y: auto; }
+  .tr-left, .tr-center, .tr-right, .tr-bottom { grid-column: 1; grid-row: auto; }
+  .tr-planet { width: min(62vw, 340px); }
+  .tr-bottom { grid-template-columns: 1fr; max-height: none; }
+  .tr-panel { overflow: visible; }
+}
