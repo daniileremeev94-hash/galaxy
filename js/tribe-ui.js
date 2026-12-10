@@ -1,5 +1,5 @@
 /* Экран планеты племени: поселения на планете, управление по краям.
-   Исследования и разведка недр — общие для планеты. */
+   У каждого племени свои исследования и своя разведка планеты. */
 (function () {
   'use strict';
 
@@ -8,6 +8,7 @@
 
   const $ = id => document.getElementById(id);
   const SAVE_KEY = 'hex14400.tribe.v1';
+  const WATER_LAYER = T.LAYERS.findIndex(l => l.key === 'water');
 
   const SPEEDS = [
     { label: '⏸', title: 'Пауза', v: 0 },
@@ -196,8 +197,9 @@
       if (j.key === 'explore' || j.key === 'research') continue; // эти — в нижней панели науки
       if (j.building && !(st.buildings[j.building] > 0)) continue;
       const n = st.jobs[j.key] || 0;
-      const cap = T.jobCap(st, j.key);
-      const locked = j.key === 'hunt' && !s.done.bowSpear;
+      const cap = T.jobCap(s, st, j.key);
+      const locked = (j.key === 'hunt' && !T.knows(s, 0, 'bowSpear')) ||
+        (j.key === 'nuggets' && !T.knowledgeOf(s, 0).found.copper);
       const info = jobInfo(s, st, j.key);
       html += '<div class="tr-job' + (locked ? ' locked' : '') + '" title="' + esc(info) + '">' +
         '<span class="tr-job-name">' + j.icon + ' ' + j.name + (locked ? ' 🔒' : '') + '</span>' +
@@ -214,7 +216,7 @@
         '<div class="tr-modes">' +
         '<button class="tr-mode' + (st.masterMode === 'weapons' ? ' on' : '') + '" data-mode="weapons" title="2 оружия в час">Оружие</button>' +
         '<button class="tr-mode' + (st.masterMode === 'tools' ? ' on' : '') + '" data-mode="tools"' +
-        (s.done.stoneTools ? ' title="1.5 инструмента в час"' : ' disabled title="Сначала изучите каменные инструменты"') +
+        (T.knows(s, 0, 'stoneTools') ? ' title="1.5 инструмента в час"' : ' disabled title="Сначала изучите каменные инструменты"') +
         '>Инструменты</button>' +
         '</div></div>';
     }
@@ -227,7 +229,7 @@
           '<div class="tr-row"><span>🔥 Плавильня</span><b id="smeltPct">' +
           Math.round(st.smelt.mastery * 100) + '%</b></div>' +
           '<div class="tr-bar"><i id="smeltBar" style="width:' + (st.smelt.mastery * 100) + '%"></i></div>' +
-          '<div class="small muted" id="smeltInfo">Мастер учится: руда и дерево уходят, медь пока не выходит.</div>' +
+          '<div class="small muted" id="smeltInfo">Мастер учится: самородки и дерево уходят, медь пока не выходит.</div>' +
           '</div>';
       }
     }
@@ -281,9 +283,7 @@
   }
 
   function renderObserve(st) {
-    let html = '<div class="tr-card"><h3>Наблюдение</h3>' +
-      '<div class="small muted">Поселением управляет ИИ: сам распределяет жителей и строит. ' +
-      'Управлять нельзя, только наблюдать.</div>' +
+    let html = '<div class="tr-card"><h3>' + st.name + ' · ИИ</h3>' +
       '<div class="tr-row"><span>Население</span><b id="obsPop">' + st.pop + '</b></div>' +
       '<div class="tr-row"><span>Жильё</span><b id="obsHouse">' + T.housingOf(st) + '</b></div>' +
       '<div class="tr-row"><span>Счастье</span><b>' + Math.round(st.happiness) + '</b></div>' +
@@ -297,6 +297,25 @@
     }
     html += '<h3 style="margin-top:10px">Постройки</h3><div class="tr-chips">' + buildingChips(st) + '</div>';
     html += '</div>';
+
+    const ka = T.knowledgeOf(state, st.owner);
+    const knRes = ka.research && T.IDEAS[ka.research.key]
+      ? T.IDEAS[ka.research.key].icon + ' ' + T.IDEAS[ka.research.key].name + ' · ' +
+        Math.round(ka.research.progress / ka.research.need * 100) + '%'
+      : '—';
+    const nl = ka.explore.layer < T.LAYERS.length ? T.LAYERS[ka.explore.layer] : null;
+    const knLayer = nl
+      ? nl.name + ' · ' + Math.round(ka.explore.progress / nl.hours * 100) + '%' +
+        (nl.era > state.era ? ' (позже)' : '')
+      : 'планета изучена';
+    const known = Object.keys(ka.done).map(k => T.IDEAS[k]
+      ? '<span title="' + esc(T.IDEAS[k].name) + '">' + T.IDEAS[k].icon + '</span>'
+      : k);
+    html += '<div class="tr-card"><h3>Знания племени</h3>' +
+      '<div class="tr-row"><span>Изучает</span><b id="obsRes">' + knRes + '</b></div>' +
+      '<div class="tr-row"><span>Разведка</span><b id="obsLayer">' + knLayer + '</b></div>' +
+      '<div class="small muted" id="obsKnown">' +
+      (known.length ? 'Знает: ' + known.join(' ') : 'Пока ничего не изучено.') + '</div></div>';
     return html;
   }
 
@@ -325,15 +344,18 @@
       case 'wood': return '🌲 до 2/ч с человека';
       case 'stone': return '⛰ до 1.5/ч с человека';
       case 'hunt':
-        if (!s.done.bowSpear) return '🔒 нужны «Лук и копьё»';
+        if (!T.knows(s, 0, 'bowSpear')) return '🔒 нужны «Лук и копьё»';
         return '🏹 2 оружия на охотника · 🍖 + 🟫';
-      case 'tanner': return '🟫 кожа → 🧵 одежда' + (s.done.tanning ? ' (дубление: +50%)' : '');
+      case 'tanner': return '🟫 кожа → 🧵 одежда' + (T.knows(s, 0, 'tanning') ? ' (дубление: +50%)' : '');
       case 'master': return st.masterMode === 'tools' ? '🪓 инструменты (дерево + камень)' : '🏹 оружие (дерево)';
-      case 'explore': return '🔭 открывает слои недр (общее)';
-      case 'research': return '📖 время на изучение (общее)';
-      case 'mine': return '⛏ 1.2 руды/ч с человека · месторождение: ' +
-        (state.deposits && state.deposits.copper ? Math.round(state.deposits.copper.amount) : 0);
-      case 'smelter': return '🔥 руда + дерево → медь';
+      case 'explore': return '🔭 открывает поверхность и воду · ваше племя';
+      case 'research': return '📖 время на изучение · ваше племя';
+      case 'nuggets': {
+        const kn = T.knowledgeOf(s, 0);
+        const left = kn.deposits && kn.deposits.copper ? Math.round(kn.deposits.copper) : 0;
+        return '🪙 1.2 самородков/ч с человека · осталось: ' + left;
+      }
+      case 'smelter': return '🔥 самородки + дерево → медь';
       default: return '';
     }
   }
@@ -348,8 +370,9 @@
 
   // ---------- нижняя панель: исследования и хроника ----------
   function researchStalled(s) {
-    if (!s.research) return false;
-    const idea = T.IDEAS[s.research.key];
+    const kn = T.myKnowledge(s);
+    if (!kn.research) return false;
+    const idea = T.IDEAS[kn.research.key];
     const cap = T.capital(s);
     for (const k in idea.cost) {
       const perHour = idea.cost[k] * 0.75 / idea.hours;
@@ -359,7 +382,7 @@
   }
 
   function researchStatus(s) {
-    if (!s.research) return { text: '', cls: '' };
+    if (!T.myKnowledge(s).research) return { text: '', cls: '' };
     if (T.snapshot(s).researchers <= 0) return { text: 'назначьте исследователей', cls: 'warn' };
     if (researchStalled(s)) return { text: 'не хватает ресурсов', cls: 'warn' };
     return { text: 'идёт работа', cls: 'ok' };
@@ -369,28 +392,43 @@
     const box = $('trBottom');
     if (!box) return;
     const s = state;
+    const kn = T.myKnowledge(s);
     const sn = T.snapshot(s);
     const sel = selected();
     const sci = sel && sel.owner === 0 ? sel : T.capital(s);
-    let html = '<div class="tr-card tr-research"><h3>Исследования · общие для планеты</h3>';
-    html += scienceRow(sci);
+    let html = '<div class="tr-card tr-research">' +
+      '<h3>Исследования · вашего племени</h3>' +
+      '<div class="tr-era">Эпоха: ' + sn.eraName + ' · ' + sn.eraNote.toLowerCase() + '</div>' +
+      scienceRow(sci);
 
-    if (s.research) {
-      const idea = T.IDEAS[s.research.key];
+    html += '<div class="tr-layer">' +
+      '<div class="tr-row"><span>Разведка планеты · ваше племя</span><b id="layerPct">0%</b></div>' +
+      '<div class="tr-bar"><i id="layerBar" style="width:0%"></i></div>' +
+      '<div class="small muted" id="layerInfo"></div>' +
+      '<div class="tr-notes"><span id="waterInfo"></span><span id="depositInfo"></span></div></div>';
+
+    if (kn.research) {
+      const idea = T.IDEAS[kn.research.key];
       const st = researchStatus(s);
       html += '<div class="tr-row"><span>' + idea.icon + ' ' + idea.name + '</span>' +
-        '<b id="resPct">' + Math.round(s.research.progress / s.research.need * 100) + '%</b></div>' +
-        '<div class="tr-bar"><i id="resBar" style="width:' + (s.research.progress / s.research.need * 100) + '%"></i></div>' +
+        '<b id="resPct">' + Math.round(kn.research.progress / kn.research.need * 100) + '%</b></div>' +
+        '<div class="tr-bar"><i id="resBar" style="width:' + (kn.research.progress / kn.research.need * 100) + '%"></i></div>' +
         '<div class="small muted" style="margin-top:6px">Исследователи: <b id="researchersN">' +
         sn.researchers + '</b> · <span id="resStatus" class="tr-status ' + st.cls + '">' +
         st.text + '</span></div>';
     } else {
-      const list = Object.keys(T.IDEAS).filter(k => T.ideaVisible(s, k));
-      if (!list.length) html += '<div class="small muted">Новых идей пока нет.</div>';
-      html += '<div class="tr-ideas">';
+      const list = Object.keys(T.IDEAS).filter(k => (T.IDEAS[k].era || 0) <= s.era && !kn.done[k]);
+      const openKeys = [], locked = [];
       for (const key of list) {
+        const lock = T.ideaLocked(s, key, 0);
+        if (lock) locked.push({ key: key, lock: lock });
+        else openKeys.push(key);
+      }
+      if (!openKeys.length) html += '<div class="small muted">Все доступные идеи изучены.</div>';
+      html += '<div class="tr-ideas">';
+      for (const key of openKeys) {
         const idea = T.IDEAS[key];
-        const chk = T.canResearch(s, key);
+        const chk = T.canResearch(s, key, 0);
         const cost = Object.keys(idea.cost).map(k => T.RES[k].icon + ' ' + Math.ceil(idea.cost[k])).join(' ');
         html += '<div class="tr-idea">' +
           '<div class="tr-idea-top"><b>' + idea.icon + ' ' + idea.name + '</b></div>' +
@@ -402,13 +440,12 @@
           '</div>';
       }
       html += '</div>';
+      if (locked.length) {
+        html += '<div class="tr-locked">' + locked.map(it =>
+          '<div class="tr-locked-row"><span>' + T.IDEAS[it.key].icon + ' ' + T.IDEAS[it.key].name +
+          '</span><span>🔒 ' + esc(it.lock) + '</span></div>').join('') + '</div>';
+      }
     }
-
-    html += '<div class="tr-layer">' +
-      '<div class="tr-row"><span>Разведка недр · общая</span><b id="layerPct">0%</b></div>' +
-      '<div class="tr-bar"><i id="layerBar" style="width:0%"></i></div>' +
-      '<div class="small muted" id="layerInfo"></div>' +
-      '<div class="small muted" id="depositInfo"></div></div>';
 
     html += '</div>';
 
@@ -431,7 +468,7 @@
 
   function scienceSlider(st, key, label) {
     const n = st.jobs[key] || 0;
-    const cap = T.jobCap(st, key);
+    const cap = T.jobCap(state, st, key);
     return '<span class="tr-sci-label" title="' + esc(jobInfo(state, st, key)) + '">' + label + '</span>' +
       '<input class="tr-slider" type="range" min="0" max="' + Math.max(cap, n) + '" step="1" value="' + n +
       '" data-job="' + key + '">' +
@@ -441,19 +478,31 @@
   function updateLayer() {
     const s = state;
     const sn = T.snapshot(s);
+    const kn = T.myKnowledge(s);
     if (!sn.layer) {
       setText('layerPct', '100%');
       setWidth('layerBar', 100);
-      setText('layerInfo', 'Все слои разведаны.');
+      setText('layerInfo', 'Планета изучена полностью.');
+    } else if (!sn.layerOpen) {
+      setText('layerPct', '100%');
+      setWidth('layerBar', 100);
+      setText('layerInfo', 'Поверхность и вода изучены. Глубже — в следующей эпохе.');
     } else {
       setText('layerPct', Math.round(sn.layerProgress * 100) + '%');
       setWidth('layerBar', sn.layerProgress * 100);
-      setText('layerInfo', sn.layer.name + ' · ' + sn.layer.hours + ' ч · ' +
-        (s.explore.layer + 1) + ' / ' + T.LAYERS.length);
+      setText('layerInfo', sn.layer.name + ' · ' + sn.layer.hours + ' ч · этап ' +
+        (kn.explore.layer + 1) + ' / ' + sn.layersOpen);
     }
-    if (sn.deposits.copper > 0) setText('depositInfo', 'Медное месторождение: ' + sn.deposits.copper);
-    else if (s.flags.copper) setText('depositInfo', 'Медное месторождение выработано.');
-    else setText('depositInfo', 'Медь ещё не найдена.');
+    if (kn.explore.layer > WATER_LAYER) setText('waterInfo', '💧 Вода разведана: река, озеро и рыба.');
+    else if (kn.explore.layer === WATER_LAYER) setText('waterInfo', '💧 Ищем воду: река и озеро.');
+    else setText('waterInfo', '💧 Вода ещё не разведана.');
+    if (sn.copper) {
+      setText('depositInfo', sn.deposits.copper > 0
+        ? '🪙 Самородки меди: ' + sn.deposits.copper
+        : '🪙 Самородки меди выработаны.');
+    } else {
+      setText('depositInfo', '🪙 Медь ещё не найдена.');
+    }
   }
 
   function setText(id, text) {
@@ -509,7 +558,7 @@
           setText('job-n-' + j.key, st.jobs[j.key] || 0);
           const input = document.querySelector('[data-job="' + j.key + '"]');
           if (input && document.activeElement !== input) {
-            const cap = T.jobCap(st, j.key);
+            const cap = T.jobCap(s, st, j.key);
             input.max = Math.max(cap, st.jobs[j.key] || 0);
             input.value = st.jobs[j.key] || 0;
             input.disabled = cap <= 0 && (st.jobs[j.key] || 0) === 0;
@@ -534,7 +583,7 @@
           setText('smeltPct', Math.round(st.smelt.mastery * 100) + '%');
           setWidth('smeltBar', st.smelt.mastery * 100);
           setText('smeltInfo', st.smelt.mastery < 1
-            ? 'Мастер учится: руда и дерево уходят, медь пока не выходит.'
+            ? 'Мастер учится: самородки и дерево уходят, медь пока не выходит.'
             : 'Плавит медь: нужен работник «Плавка».');
         }
       } else {
@@ -543,10 +592,18 @@
       }
     }
 
-    // исследования
-    if (s.research) {
-      setText('resPct', Math.round(s.research.progress / s.research.need * 100) + '%');
-      setWidth('resBar', s.research.progress / s.research.need * 100);
+    // знания выбранного племени (значения вписывает renderObserve)
+    if (st && st.owner !== 0) {
+      const ka = T.knowledgeOf(s, st.owner);
+      const known = Object.keys(ka.done).map(k => T.IDEAS[k] ? T.IDEAS[k].icon : k);
+      setText('obsKnown', known.length ? 'Знает: ' + known.join(' ') : 'Пока ничего не изучено.');
+    }
+
+    // исследования игрока
+    const kn = T.myKnowledge(s);
+    if (kn.research) {
+      setText('resPct', Math.round(kn.research.progress / kn.research.need * 100) + '%');
+      setWidth('resBar', kn.research.progress / kn.research.need * 100);
       const rst = researchStatus(s);
       setText('resStatus', rst.text);
       const rse = $('resStatus');
@@ -562,19 +619,24 @@
 
     const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
       st ? JSON.stringify(st.buildings) : '-', st && st.owner === 0 ? st.masterMode : '-',
-      Object.keys(s.done).sort().join(','), st ? st.pop : '-',
+      Object.keys(st ? T.knowledgeOf(s, st.owner).done : kn.done).sort().join(','), st ? st.pop : '-',
       st && st.smelt.mastery >= 1 ? 1 : 0];
     if (st && st.owner !== 0) {
-      rSig.push(Object.values(st.jobs).join(','), st.build ? Math.round(st.build.progress * 20) : '-');
+      const ka = T.knowledgeOf(s, st.owner);
+      const nl = ka.explore.layer < T.LAYERS.length ? T.LAYERS[ka.explore.layer] : null;
+      rSig.push(Object.values(st.jobs).join(','), st.build ? Math.round(st.build.progress * 20) : '-',
+        ka.research ? ka.research.key + Math.round(ka.research.progress * 10) : '-',
+        Object.keys(ka.done).sort().join(','),
+        nl ? nl.key + Math.round(ka.explore.progress / nl.hours * 20) : 'all');
     } else if (st && rightTab === 'build' && !st.build) {
       rSig.push(Object.keys(T.BUILDINGS).map(k => T.canBuild(s, st.id, k).ok ? 1 : 0).join(''));
     }
     const rKey = rSig.join('|');
     if (rKey !== rightSig) { rightSig = rKey; renderRight(); }
 
-    const bSig = [selectedId, s.research ? s.research.key : '-', Object.keys(s.done).sort().join(','),
-      s.explore.layer, s.flags.copper ? 1 : 0, hideSum(s),
-      Object.keys(T.IDEAS).filter(k => T.ideaVisible(s, k)).join(',')].join('|');
+    const bSig = [selectedId, kn.research ? kn.research.key : '-', Object.keys(kn.done).sort().join(','),
+      kn.explore.layer, kn.found.copper ? 1 : 0, hideSum(s),
+      Object.keys(T.IDEAS).filter(k => T.ideaLocked(s, k, 0)).join(',')].join('|');
     if (bSig !== bottomSig) { bottomSig = bSig; renderBottom(); }
 
     const logKey = s.chronicle.length + ':' + (s.chronicle[s.chronicle.length - 1] || {}).text;
@@ -598,7 +660,7 @@
       if (!st || st.owner !== 0) return;
       const job = e.target.getAttribute('data-job');
       if (job) {
-        const cap = T.jobCap(st, job);
+        const cap = T.jobCap(state, st, job);
         const v = Math.max(0, Math.min(cap, Math.round(Number(e.target.value))));
         T.setJob(state, st.id, job, v);
         e.target.value = st.jobs[job];

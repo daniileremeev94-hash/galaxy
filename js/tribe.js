@@ -2,7 +2,8 @@
    Племя: докосмическая эра, планета и поселения.
    - на планете несколько поселений, одно принадлежит игроку;
    - у каждого поселения свои жители, ресурсы, работы и стройка;
-   - исследования и разведка недр — общие для планеты;
+   - у каждого племени свои знания: исследования и разведка планеты отдельно;
+   - эпоха племени открывает только поверхность и воду, недра — позже;
    - сезоны, события, хроника, перенаселение, голод.
    Чистая логика, без DOM. Работает в браузере и в Node.
    ========================================================================== */
@@ -10,7 +11,7 @@
   'use strict';
 
   const CFG = {
-    VERSION: 3,
+    VERSION: 4,
     DAY_HOURS: 24,
     SEASON_HOURS: 24,
     MAX_POP: 120,
@@ -23,6 +24,12 @@
     STARVE_GRACE: 6,       // часов голода до первых смертей
     STARVE_RATE: 0.25      // шанс смерти в час после голода
   };
+
+  // Эпохи идут незаметно: игрок видит только то, что ему доступно сейчас.
+  const ERAS = [
+    { key: 'tribe',  name: 'Племя',   icon: '🪨', note: 'Поверхность и вода' },
+    { key: 'metals', name: 'Металлы', icon: '🟠', note: 'Недра и медь' }
+  ];
 
   const SEASONS = [
     { key: 'summer', name: 'Лето', icon: '☀️' },
@@ -40,7 +47,7 @@
     clothes: { name: 'Одежда',      icon: '🧵', unit: 'шт' },
     weapons: { name: 'Оружие',      icon: '🏹', unit: 'шт' },
     tools:   { name: 'Инструменты', icon: '🪓', unit: 'шт' },
-    ore:     { name: 'Руда',        icon: '🪨', unit: 'ед' },
+    ore:     { name: 'Самородки',   icon: '🪙', unit: 'ед' },
     copper:  { name: 'Медь',        icon: '🟠', unit: 'ед' },
     scrap:   { name: 'Брак',        icon: '🗑', unit: 'ед' },
     dishes:  { name: 'Посуда',      icon: '🏺', unit: 'шт' }
@@ -63,7 +70,7 @@
     { key: 'master',   name: 'Мастер',         icon: '🛠', fixed: 1, building: 'workshop' },
     { key: 'explore',  name: 'Разведка',       icon: '🔭', fixed: Infinity },
     { key: 'research', name: 'Исследования',   icon: '📖', fixed: Infinity },
-    { key: 'mine',     name: 'Шахта',          icon: '⛏', fixed: 4, building: 'mine' },
+    { key: 'nuggets',  name: 'Самородки',      icon: '🪙', fixed: Infinity },
     { key: 'smelter',  name: 'Плавка',         icon: '🔥', fixed: 1, building: 'smelter' }
   ];
 
@@ -73,50 +80,73 @@
     workshop:  { key: 'workshop',  name: 'Мастерская', icon: '🛠', cost: { wood: 20, stone: 10 }, base: 10, max: 1 },
     well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1 },
     warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4 },
-    mine:      { key: 'mine',      name: 'Шахта',     icon: '⛏', cost: { wood: 25, stone: 25 }, base: 8,  max: 1, flag: 'copper' },
     smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' }
   };
 
   const IDEAS = {
     stoneTools: {
-      key: 'stoneTools', name: 'Каменные инструменты', icon: '🪓',
+      key: 'stoneTools', name: 'Каменные инструменты', icon: '🪓', era: 0,
       cost: { wood: 10, stone: 10 }, hours: 4,
       desc: 'Инструменты ускоряют добычу. Каменные иногда ломаются.',
       reason: 'Без инструментов добыча медленная'
     },
     tanning: {
-      key: 'tanning', name: 'Дубление кожи', icon: '🧵',
+      key: 'tanning', name: 'Дубление кожи', icon: '🧵', era: 0,
       cost: { hide: 8, wood: 5 }, hours: 4,
       desc: 'Больше одежды из кожи. Одежда нужна жителям.',
       reason: 'С охоты пошла кожа'
     },
     bowSpear: {
-      key: 'bowSpear', name: 'Лук и копьё', icon: '🏹',
+      key: 'bowSpear', name: 'Лук и копьё', icon: '🏹', era: 0,
       cost: { wood: 12, stone: 4 }, hours: 5,
       desc: 'Позволяет вооружать охотников.',
       reason: 'Охота без оружия невозможна'
     },
     warmHouses: {
-      key: 'warmHouses', name: 'Тёплые жилища', icon: '🔥',
+      key: 'warmHouses', name: 'Тёплые жилища', icon: '🔥', era: 0,
       cost: { wood: 18, stone: 10 }, hours: 5,
       desc: 'Зимой жители меньше страдают.',
       reason: 'Скоро зима, жилища холодные'
     },
     copperSmelt: {
-      key: 'copperSmelt', name: 'Плавка меди', icon: '🟠',
+      key: 'copperSmelt', name: 'Плавка меди', icon: '🟠', era: 0,
       cost: { wood: 25, stone: 20 }, hours: 8,
       desc: 'Открывает плавильню: медь, посуда, путь к сплавам.',
-      reason: 'В недрах найдена медная руда',
+      reason: 'На поверхности собраны самородки меди',
       needs: 'copper'
+    },
+    fishing: {
+      key: 'fishing', name: 'Рыболовство', icon: '🐟', era: 0,
+      cost: { wood: 10, stone: 5 }, hours: 4,
+      desc: 'Работающие на воде ловят рыбу: +1.2 еды в час с человека.',
+      reason: 'Река рядом, а рыбу никто не ловит',
+      stage: 'water'
+    },
+    cleanWater: {
+      key: 'cleanWater', name: 'Чистая вода', icon: '🧼', era: 0,
+      cost: { wood: 8, stone: 8 }, hours: 5,
+      desc: 'Вода расходуется на 20% меньше, жители довольны.',
+      reason: 'В реке вода грязная, жители болеют',
+      stage: 'water'
     }
   };
 
+  // Этапы изучения планеты. В эпохе племени доступны только поверхность и вода.
   const LAYERS = [
-    { name: 'Поверхность',            hours: 8,  reveal: { wood: 30, stone: 30 }, note: 'Лес и камни рядом' },
-    { name: 'Недра 0.2–20%',          hours: 12, deposit: { copper: 150 }, note: 'Найдено медное месторождение', copper: true },
-    { name: 'Глубокие недра 20–80%',  hours: 20, deposit: { copper: 300 }, note: 'Богатая руда глубже' },
-    { name: 'Ядро 80–100%',           hours: 30, deposit: { copper: 500 }, note: 'Крупное месторождение в ядре' }
+    { key: 'surface', name: 'Поверхность', hours: 8, era: 0,
+      reveal: { wood: 30, stone: 30 }, deposit: { copper: 120 },
+      note: 'Лес, камни и самородки меди' },
+    { key: 'water', name: 'Вода', hours: 10, era: 0,
+      reveal: { water: 40 }, water: true,
+      note: 'Найдены река и озеро: вода и рыба' },
+    { key: 'shallow', name: 'Недра 0.2–20%', hours: 12, era: 1,
+      deposit: { copper: 300 }, note: 'Богатая руда под землёй' },
+    { key: 'deep', name: 'Глубокие недра 20–80%', hours: 20, era: 1,
+      deposit: { copper: 300 }, note: 'Руда глубже' },
+    { key: 'core', name: 'Ядро 80–100%', hours: 30, era: 1,
+      deposit: { copper: 500 }, note: 'Крупное месторождение в ядре' }
   ];
+  const WATER_LAYER = LAYERS.findIndex(l => l.key === 'water');
 
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   const r1 = v => Math.round(v * 100) / 100;
@@ -141,6 +171,35 @@
     if (s.chronicle.length > 90) s.chronicle.shift();
   }
 
+  // ---------- знания племени: у каждого своё ----------
+  function makeKnowledge() {
+    return { research: null, done: {}, found: {}, deposits: {}, explore: { layer: 0, progress: 0 } };
+  }
+
+  function knowledgeOf(s, owner) {
+    if (!s.knowledge) s.knowledge = {};
+    const id = String(owner == null ? 0 : owner);
+    if (!s.knowledge[id]) s.knowledge[id] = makeKnowledge();
+    return s.knowledge[id];
+  }
+
+  function myKnowledge(s) { return knowledgeOf(s, 0); }
+
+  function knows(s, owner, key) {
+    return !!knowledgeOf(s, owner).done[key];
+  }
+
+  // слой уже изучен этим племенем
+  function layerExplored(kn, idx) {
+    return idx >= 0 && kn.explore.layer > idx;
+  }
+
+  function ownersOf(s) {
+    const out = [];
+    for (const st of settlements(s)) if (out.indexOf(st.owner) < 0) out.push(st.owner);
+    return out;
+  }
+
   // ---------- создание ----------
   function baseRes() {
     return { food: 60, water: 40, wood: 30, stone: 20, hide: 0, clothes: 8, weapons: 0, tools: 0, ore: 0, copper: 0, scrap: 0, dishes: 0 };
@@ -159,7 +218,7 @@
       housing: 0,
       happiness: 60,
       res: Object.assign(baseRes(), opts.res || {}),
-      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, mine: 0, smelter: 0 }, opts.jobs || {}),
+      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smelter: 0 }, opts.jobs || {}),
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
       smelt: { mastery: 0 },
@@ -190,11 +249,8 @@
       day: 1,
       speed: 0,
       season: 0,
-      research: null,
-      done: {},
-      flags: {},
-      explore: { layer: 0, progress: 0 },
-      deposits: { copper: { amount: 0, discovered: false } },
+      era: 0,
+      knowledge: {},
       chronicle: [],
       nextEvent: 9,
       planet: {
@@ -204,7 +260,7 @@
     };
     for (const st of s.planet.settlements) {
       st.housing = housingOf(st);
-      st._bowSpear = !!s.done.bowSpear;
+      knowledgeOf(s, st.owner);
     }
     log(s, 'Племя основано на планете. Поселений: 2.', 'start');
     return s;
@@ -228,7 +284,11 @@
     return s.planet.settlements.find(x => x.id === id) || null;
   }
   function capital(s) {
-    return s.planet.settlements.find(x => x.owner === 0) || s.planet.settlements[0];
+    return capitalOf(s, 0);
+  }
+
+  function capitalOf(s, owner) {
+    return s.planet.settlements.find(x => x.owner === owner) || s.planet.settlements[0];
   }
 
   function assignedWorkers(st) {
@@ -237,26 +297,25 @@
     return sum;
   }
 
-  function jobCap(st, key) {
+  function jobCap(s, st, key) {
     const def = JOBS.find(j => j.key === key);
     if (!def) return 0;
     if (def.building && !(st.buildings[def.building] > 0)) return 0;
+    const kn = knowledgeOf(s, st.owner);
+    if (def.armed && !kn.done.bowSpear) return 0;
+    if (key === 'nuggets' && !(kn.deposits && kn.deposits.copper > 0)) return 0;
     const current = st.jobs[key] || 0;
     const others = Math.max(0, assignedWorkers(st) - current);
     const buildUse = st.build ? (st.build.workers || 0) : 0;
     const freeFor = Math.max(0, st.pop - others - buildUse);
     if (def.fixed !== Infinity) return Math.min(def.fixed, freeFor);
-    if (def.armed) {
-      if (!st._bowSpear) return 0;
-      return Math.min(freeFor, Math.floor((st.res.weapons || 0) / 2));
-    }
+    if (def.armed) return Math.min(freeFor, Math.floor((st.res.weapons || 0) / 2));
     return freeFor;
   }
 
   function normalizeJobs(s, st) {
     for (const j of JOBS) {
-      st._bowSpear = !!s.done.bowSpear;
-      const cap = jobCap(st, j.key);
+      const cap = jobCap(s, st, j.key);
       if ((st.jobs[j.key] || 0) > cap) st.jobs[j.key] = cap;
     }
     let total = assignedWorkers(st);
@@ -276,8 +335,7 @@
   function setJob(s, sid, key, value) {
     const st = settlement(s, sid);
     if (!st) return 0;
-    st._bowSpear = !!s.done.bowSpear;
-    const cap = jobCap(st, key);
+    const cap = jobCap(s, st, key);
     const v = clamp(Math.round(value), 0, cap);
     st.jobs[key] = v;
     normalizeJobs(s, st);
@@ -291,8 +349,7 @@
     const def = BUILDINGS[key];
     if (!def) return { ok: false, why: 'Неизвестная постройка' };
     if ((st.buildings[key] || 0) >= def.max) return { ok: false, why: 'Достигнут предел' };
-    if (def.tech && !s.done[def.tech]) return { ok: false, why: 'Нужна технология' };
-    if (def.flag && !s.flags[def.flag]) return { ok: false, why: 'Сначала найдите месторождение' };
+    if (def.tech && !knows(s, st.owner, def.tech)) return { ok: false, why: 'Нужна технология' };
     if (st.build) return { ok: false, why: 'Сначала достройте текущее' };
     for (const k in def.cost) {
       if ((st.res[k] || 0) + 1e-9 < def.cost[k]) {
@@ -330,29 +387,45 @@
     return BUILDINGS[key].base / (workers * (1 + CFG.BUILD_PENALTY * Math.max(0, workers - 2)));
   }
 
-  // ---------- исследования (общие для планеты) ----------
-  function totalHide(s) {
+  // ---------- исследования и разведка: у каждого племени свои ----------
+  function totalHide(s, owner) {
     let sum = 0;
-    for (const st of settlements(s)) if (st.owner === 0) sum += st.res.hide || 0;
+    for (const st of settlements(s)) if (st.owner === owner) sum += st.res.hide || 0;
     return sum;
   }
 
-  function ideaVisible(s, key) {
+  // почему идея ещё закрыта (или '' если открыта)
+  function ideaLocked(s, key, owner) {
     const idea = IDEAS[key];
-    if (!idea) return false;
-    if (s.done[key] || (s.research && s.research.key === key)) return false;
-    if (idea.needs === 'copper' && !s.flags.copper) return false;
-    if (key === 'tanning' && totalHide(s) <= 0 && !s.flags.hunted) return false;
-    return true;
+    if (!idea) return 'Неизвестная идея';
+    const kn = knowledgeOf(s, owner);
+    if (idea.needs === 'copper' && !kn.found.copper) return 'Сначала найдите самородки меди';
+    if (idea.stage === 'water' && !layerExplored(kn, WATER_LAYER)) return 'Сначала разведайте воду';
+    if (key === 'tanning' && totalHide(s, owner) <= 0) return 'Добудьте кожу на охоте';
+    return '';
   }
 
-  function canResearch(s, key) {
+  function ideaVisible(s, key, owner) {
+    owner = owner == null ? 0 : owner;
+    const idea = IDEAS[key];
+    if (!idea) return false;
+    const kn = knowledgeOf(s, owner);
+    if (kn.done[key] || (kn.research && kn.research.key === key)) return false;
+    if ((idea.era || 0) > s.era) return false;
+    return !ideaLocked(s, key, owner);
+  }
+
+  function canResearch(s, key, owner) {
+    owner = owner == null ? 0 : owner;
     const idea = IDEAS[key];
     if (!idea) return { ok: false, why: 'Неизвестная идея' };
-    if (s.done[key]) return { ok: false, why: 'Уже изучено' };
-    if (s.research) return { ok: false, why: 'Идёт другое исследование' };
-    if (!ideaVisible(s, key)) return { ok: false, why: 'Идея пока недоступна' };
-    const cap = capital(s);
+    const kn = knowledgeOf(s, owner);
+    if (kn.done[key]) return { ok: false, why: 'Уже изучено' };
+    if (kn.research) return { ok: false, why: 'Идёт другое исследование' };
+    if ((idea.era || 0) > s.era) return { ok: false, why: 'Нужна следующая эпоха' };
+    const lock = ideaLocked(s, key, owner);
+    if (lock) return { ok: false, why: lock };
+    const cap = capitalOf(s, owner);
     const upfront = {};
     for (const k in idea.cost) upfront[k] = idea.cost[k] * 0.25;
     for (const k in upfront) {
@@ -363,25 +436,29 @@
     return { ok: true, idea: idea, upfront: upfront };
   }
 
-  function startResearch(s, key) {
-    const chk = canResearch(s, key);
+  function startResearch(s, key, owner) {
+    owner = owner == null ? 0 : owner;
+    const chk = canResearch(s, key, owner);
     if (!chk.ok) return chk;
-    const cap = capital(s);
+    const cap = capitalOf(s, owner);
+    const kn = knowledgeOf(s, owner);
     for (const k in chk.upfront) cap.res[k] -= chk.upfront[k];
-    s.research = { key: key, progress: 0, need: chk.idea.hours };
-    log(s, 'Начато исследование: ' + chk.idea.name, 'research');
+    kn.research = { key: key, progress: 0, need: chk.idea.hours };
+    log(s, cap.name + ': начато исследование — ' + chk.idea.name, 'research');
     return { ok: true, idea: chk.idea };
   }
 
-  function researchersOf(s) {
+  function researchersOf(s, owner) {
+    owner = owner == null ? 0 : owner;
     let n = 0;
-    for (const st of settlements(s)) if (st.owner === 0) n += st.jobs.research || 0;
+    for (const st of settlements(s)) if (st.owner === owner) n += st.jobs.research || 0;
     return n;
   }
 
-  function explorersOf(s) {
+  function explorersOf(s, owner) {
+    owner = owner == null ? 0 : owner;
     let n = 0;
-    for (const st of settlements(s)) if (st.owner === 0) n += (st.jobs.explore || 0) * effOf(st);
+    for (const st of settlements(s)) if (st.owner === owner) n += (st.jobs.explore || 0) * effOf(st);
     return n;
   }
 
@@ -392,11 +469,26 @@
     if (totalPop(st) >= housingOf(st)) list.push('dwelling');
     if (!(st.buildings.well > 0)) list.push('well');
     if (!(st.buildings.tanner > 0) && st.res.hide > 0) list.push('tanner');
-    if (!(st.buildings.workshop > 0) && s.done.bowSpear) list.push('workshop');
+    if (!(st.buildings.workshop > 0) && knows(s, st.owner, 'bowSpear')) list.push('workshop');
+    if (!(st.buildings.smelter > 0) && knows(s, st.owner, 'copperSmelt') && st.res.wood > 30) list.push('smelter');
     if (st.res.wood > resCap(st, 'wood') * 0.85 && (st.buildings.warehouse || 0) < 2) list.push('warehouse');
     for (const key of list) {
       if (canBuild(s, st.id, key).ok) { startBuild(s, st.id, key); return; }
     }
+  }
+
+  // ИИ ведёт свои исследования сам
+  function aiResearch(s, st) {
+    const kn = knowledgeOf(s, st.owner);
+    if (kn.research) return true;
+    for (const key in IDEAS) {
+      if ((IDEAS[key].era || 0) > s.era) continue;
+      if (ideaVisible(s, key, st.owner) && canResearch(s, key, st.owner).ok) {
+        startResearch(s, key, st.owner);
+        return true;
+      }
+    }
+    return false;
   }
 
   function aiGovern(s, st, dt) {
@@ -411,6 +503,7 @@
     const eaters = totalPop(st);
     const capF = resCap(st, 'food');
     const starving = st.res.food < capF * 0.2 || st.hungry > 0;
+    const kn = knowledgeOf(s, st.owner);
 
     const jobs = {};
     for (const j of JOBS) jobs[j.key] = 0;
@@ -429,11 +522,21 @@
       take('water', Math.ceil(waterNeed / (4 * eff)));
 
       // оружие и охота
-      if (s.done.bowSpear && (st.buildings.workshop || 0) > 0 &&
+      if (kn.done.bowSpear && (st.buildings.workshop || 0) > 0 &&
           st.res.wood > 15 && (st.res.weapons || 0) < 4) take('master', 1);
       const armed = Math.floor((st.res.weapons || 0) / 2);
       if (armed > 0) take('hunt', Math.min(2, armed));
       if (st.res.hide > 2 && (st.buildings.tanner || 0) > 0) take('tanner', 1);
+
+      // медь: самородки с поверхности и плавка
+      if (free >= 2 && (st.res.ore || 0) < 20 && kn.deposits && kn.deposits.copper > 0) take('nuggets', 1);
+      if (free >= 2 && (st.buildings.smelter || 0) > 0 && (st.res.ore || 0) > 4 && st.res.wood > 8) take('smelter', 1);
+
+      // знания: своё исследование и своя разведка
+      if (free >= 2 && aiResearch(s, st)) take('research', 1);
+      if (free >= 2 && kn.explore.layer < LAYERS.length && LAYERS[kn.explore.layer].era <= s.era) {
+        take('explore', 1);
+      }
 
       aiBuild(s, st);
 
@@ -461,7 +564,6 @@
     const season = SEASONS[s.season];
 
     for (const st of settlements(s)) {
-      st._bowSpear = !!s.done.bowSpear;
       if (st.owner !== 0) aiGovern(s, st, dt);
       normalizeJobs(s, st);
       tickSettlement(s, st, dt, season);
@@ -483,6 +585,7 @@
     st.res.water += (J.water || 0) * 4 * eff * dt;
     st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * dt;
     st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * dt;
+    if (knows(s, st.owner, 'fishing')) st.res.food += (J.water || 0) * 1.2 * eff * dt;
     if ((st.buildings.well || 0) > 0) st.res.water += 4 * dt;
 
     if ((J.hunt || 0) > 0) {
@@ -490,12 +593,11 @@
       if (n > 0) {
         st.res.food += n * 1.5 * eff * dt;
         st.res.hide += n * 0.6 * eff * dt;
-        s.flags.hunted = true;
       }
     }
 
     if ((J.tanner || 0) > 0) {
-      const rate = s.done.tanning ? 0.45 : 0.3;
+      const rate = knows(s, st.owner, 'tanning') ? 0.45 : 0.3;
       const want = (J.tanner || 0) * rate * 2 * dt;
       const used = Math.min(st.res.hide, want);
       st.res.hide -= used;
@@ -504,7 +606,7 @@
 
     if ((J.master || 0) > 0) {
       const n = J.master;
-      if (st.masterMode === 'tools' && s.done.stoneTools) {
+      if (st.masterMode === 'tools' && knows(s, st.owner, 'stoneTools')) {
         const wood = Math.min(st.res.wood, n * 0.5 * dt);
         const stone = Math.min(st.res.stone, n * 0.4 * dt);
         st.res.wood -= wood;
@@ -517,14 +619,13 @@
       }
     }
 
-    if ((J.mine || 0) > 0 && (st.buildings.mine || 0) > 0) {
-      const n = J.mine;
-      const dep = s.deposits && s.deposits.copper;
-      if (dep && dep.amount > 0) {
-        const take = Math.min(dep.amount, n * 1.2 * eff * dt);
-        dep.amount -= take;
+    if ((J.nuggets || 0) > 0) {
+      const kn = knowledgeOf(s, st.owner);
+      const dep = kn.deposits ? (kn.deposits.copper || 0) : 0;
+      if (dep > 0) {
+        const take = Math.min(dep, (J.nuggets || 0) * 1.2 * eff * dt);
+        kn.deposits.copper -= take;
         st.res.ore += take;
-        s.flags.mined = true;
       }
     }
 
@@ -549,7 +650,7 @@
     // потребление
     const eaters = totalPop(st);
     st.res.food -= eaters * CFG.FOOD_PER_POP * dt;
-    st.res.water -= eaters * CFG.WATER_PER_POP * dt;
+    st.res.water -= eaters * CFG.WATER_PER_POP * (knows(s, st.owner, 'cleanWater') ? 0.8 : 1) * dt;
 
     let hungry = false;
     if (st.res.food < 0) { st.res.food = 0; hungry = true; }
@@ -618,8 +719,9 @@
     if (totalPop(st) > housingOf(st)) target -= 15;
     else if (totalPop(st) >= housingOf(st)) target -= 5;
     if ((st.res.clothes || 0) < totalPop(st) * 0.5) target -= 8;
-    if (winter && !s.done.warmHouses) target -= 10;
-    if (s.done.warmHouses) target += 5;
+    if (winter && !knows(s, st.owner, 'warmHouses')) target -= 10;
+    if (knows(s, st.owner, 'warmHouses')) target += 5;
+    if (knows(s, st.owner, 'cleanWater')) target += 5;
     if ((st.buildings.warehouse || 0) > 0) target += Math.min(10, st.buildings.warehouse * 3);
     target = clamp(target, 0, 100);
     st.happiness += (target - st.happiness) * Math.min(1, dt * 0.5);
@@ -634,52 +736,58 @@
   }
 
   function tickResearch(s, dt) {
-    if (!s.research) return;
-    const n = researchersOf(s);
-    if (n <= 0) return;
-    const idea = IDEAS[s.research.key];
-    const cap = capital(s);
-    const perHour = {};
-    let canPay = true;
-    for (const k in idea.cost) {
-      perHour[k] = idea.cost[k] * 0.75 / idea.hours;
-      if ((cap.res[k] || 0) < perHour[k] * dt) canPay = false;
-    }
-    if (!canPay) return;
-    for (const k in perHour) cap.res[k] -= perHour[k] * dt;
-    let effSum = 0;
-    for (const st of settlements(s)) if (st.owner === 0) effSum += (st.jobs.research || 0) * effOf(st);
-    s.research.progress += effSum * dt;
-    if (s.research.progress >= s.research.need) {
-      const key = s.research.key;
-      s.done[key] = true;
-      s.research = null;
-      log(s, 'Изучено: ' + idea.name + '.', 'research');
+    for (const owner of ownersOf(s)) {
+      const kn = knowledgeOf(s, owner);
+      if (!kn.research) continue;
+      if (researchersOf(s, owner) <= 0) continue;
+      const idea = IDEAS[kn.research.key];
+      if (!idea) { kn.research = null; continue; }
+      const cap = capitalOf(s, owner);
+      const perHour = {};
+      let canPay = true;
+      for (const k in idea.cost) {
+        perHour[k] = idea.cost[k] * 0.75 / idea.hours;
+        if ((cap.res[k] || 0) < perHour[k] * dt) canPay = false;
+      }
+      if (!canPay) continue;
+      for (const k in perHour) cap.res[k] -= perHour[k] * dt;
+      let effSum = 0;
+      for (const st of settlements(s)) {
+        if (st.owner === owner) effSum += (st.jobs.research || 0) * effOf(st);
+      }
+      kn.research.progress += effSum * dt;
+      if (kn.research.progress >= kn.research.need) {
+        kn.done[kn.research.key] = true;
+        kn.research = null;
+        log(s, cap.name + ': изучено — ' + idea.name + '.', 'research');
+      }
     }
   }
 
   function tickExplore(s, dt) {
-    if (s.explore.layer >= LAYERS.length) return;
-    const n = explorersOf(s);
-    if (n <= 0) return;
-    s.explore.progress += n * 0.5 * dt;
-    const layer = LAYERS[s.explore.layer];
-    if (s.explore.progress >= layer.hours) {
-      s.explore.progress = 0;
-      s.explore.layer++;
-      const cap = capital(s);
+    for (const owner of ownersOf(s)) {
+      const kn = knowledgeOf(s, owner);
+      if (kn.explore.layer >= LAYERS.length) continue;
+      const layer = LAYERS[kn.explore.layer];
+      if (layer.era > s.era) continue; // недра откроются в следующей эпохе
+      if (explorersOf(s, owner) <= 0) continue;
+      kn.explore.progress += explorersOf(s, owner) * 0.5 * dt;
+      if (kn.explore.progress < layer.hours) continue;
+      kn.explore.progress = 0;
+      kn.explore.layer++;
+      const cap = capitalOf(s, owner);
       if (layer.reveal) {
         for (const k in layer.reveal) cap.res[k] = (cap.res[k] || 0) + layer.reveal[k];
       }
       if (layer.deposit) {
+        kn.deposits = kn.deposits || {};
         for (const k in layer.deposit) {
-          if (!s.deposits[k]) s.deposits[k] = { amount: 0, discovered: false };
-          s.deposits[k].amount += layer.deposit[k];
-          s.deposits[k].discovered = true;
+          kn.deposits[k] = (kn.deposits[k] || 0) + layer.deposit[k];
+          kn.found[k] = true;
         }
       }
-      if (layer.copper) s.flags.copper = true;
-      log(s, 'Разведка: ' + layer.name + '. ' + layer.note + '.', 'explore');
+      if (layer.water) kn.found.water = true;
+      log(s, cap.name + ': разведка — ' + layer.name + '. ' + layer.note + '.', 'explore');
     }
   }
 
@@ -737,12 +845,15 @@
     const winter = season.key === 'winter';
     const eff = effOf(st);
     const J = st.jobs;
+    const kn = knowledgeOf(s, st.owner);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / Math.max(1, st.pop));
     const foodRate = (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus
       + Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * 1.5 * eff
+      + (kn.done.fishing ? (J.water || 0) * 1.2 * eff : 0)
       - totalPop(st) * CFG.FOOD_PER_POP;
     const waterRate = (J.water || 0) * 4 * eff + ((st.buildings.well || 0) > 0 ? 4 : 0)
-      - totalPop(st) * CFG.WATER_PER_POP;
+      - totalPop(st) * CFG.WATER_PER_POP * (kn.done.cleanWater ? 0.8 : 1);
+    const nextLayer = kn.explore.layer < LAYERS.length ? LAYERS[kn.explore.layer] : null;
     return {
       id: st.id,
       name: st.name,
@@ -758,6 +869,18 @@
       waterRate: r1(waterRate),
       build: st.build,
       mastery: st.smelt.mastery,
+      research: kn.research ? {
+        key: kn.research.key,
+        name: IDEAS[kn.research.key] ? IDEAS[kn.research.key].name : '',
+        progress: kn.research.progress,
+        need: kn.research.need
+      } : null,
+      explore: {
+        layer: nextLayer ? nextLayer.name : null,
+        progress: nextLayer ? clamp(kn.explore.progress / nextLayer.hours, 0, 1) : 1,
+        open: !!nextLayer && nextLayer.era <= s.era
+      },
+      copper: !!kn.found.copper,
       caps: {
         food: resCap(st, 'food'), water: resCap(st, 'water'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
@@ -769,21 +892,31 @@
     };
   }
 
-  function snapshot(s) {
+  function snapshot(s, owner) {
+    owner = owner == null ? 0 : owner;
+    const kn = knowledgeOf(s, owner);
     const season = seasonOf(s);
+    const era = ERAS[s.era] || ERAS[0];
+    const layer = kn.explore.layer < LAYERS.length ? LAYERS[kn.explore.layer] : null;
     return {
       day: s.day,
       time: timeLabel(s.t),
       season: season,
       seasonName: season.name,
-      research: s.research,
-      layer: s.explore.layer < LAYERS.length ? LAYERS[s.explore.layer] : null,
-      layerProgress: s.explore.layer < LAYERS.length ? clamp(s.explore.progress / LAYERS[s.explore.layer].hours, 0, 1) : 1,
-      researchers: researchersOf(s),
-      explorers: r1(explorersOf(s)),
-      copper: !!s.flags.copper,
+      era: s.era,
+      eraName: era.name,
+      eraNote: era.note,
+      research: kn.research,
+      layer: layer,
+      layerOpen: !!layer && layer.era <= s.era,
+      layerProgress: layer ? clamp(kn.explore.progress / layer.hours, 0, 1) : 1,
+      layersOpen: LAYERS.filter(l => l.era <= s.era).length,
+      researchers: researchersOf(s, owner),
+      explorers: r1(explorersOf(s, owner)),
+      copper: !!kn.found.copper,
+      water: layerExplored(kn, WATER_LAYER),
       deposits: {
-        copper: s.deposits && s.deposits.copper ? Math.round(s.deposits.copper.amount) : 0
+        copper: kn.deposits && kn.deposits.copper ? Math.round(kn.deposits.copper) : 0
       },
       settlements: s.planet.settlements.map(st => settlementSnapshot(s, st))
     };
@@ -798,38 +931,49 @@
     s.day = raw.day || 1;
     s.speed = raw.speed || 0;
     s.season = raw.season || 0;
+    s.era = raw.era || 0;
     s.rndState = raw.rndState || s.rndState;
-    s.research = raw.research || null;
-    s.done = raw.done || {};
-    s.flags = raw.flags || {};
-    s.explore = raw.explore || { layer: 0, progress: 0 };
     s.chronicle = raw.chronicle || [];
     s.nextEvent = raw.nextEvent != null ? raw.nextEvent : 9;
-    s.deposits = raw.deposits || { copper: { amount: 0, discovered: false } };
-    if (!s.deposits.copper) s.deposits.copper = { amount: 0, discovered: false };
     s.planet = raw.planet;
     for (const st of s.planet.settlements) {
       st.res = Object.assign(baseRes(), st.res || {});
-      st.jobs = Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, mine: 0, smelter: 0 }, st.jobs || {});
+      st.jobs = Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smelter: 0 }, st.jobs || {});
+      delete st.jobs.mine;
       st.buildings = st.buildings || {};
+      delete st.buildings.mine;
       st.smelt = st.smelt || { mastery: 0 };
       st.children = st.children || [];
       st.housing = housingOf(st);
       st.hungry = st.hungry || 0;
       st.aiNext = st.aiNext || 0;
-      st._bowSpear = !!s.done.bowSpear;
-      normalizeJobs(s, st);
     }
+    // знания у каждого племени свои
+    s.knowledge = {};
+    for (const st of s.planet.settlements) knowledgeOf(s, st.owner);
+    if (raw.knowledge) {
+      for (const id in raw.knowledge) {
+        const src = raw.knowledge[id] || {};
+        const kn = knowledgeOf(s, id);
+        kn.research = src.research || null;
+        kn.done = src.done || {};
+        kn.found = src.found || {};
+        kn.deposits = src.deposits || {};
+        kn.explore = src.explore || { layer: 0, progress: 0 };
+      }
+    }
+    for (const st of s.planet.settlements) normalizeJobs(s, st);
     return s;
   }
 
   const API = {
-    CFG, SEASONS, RES, CAPS, JOBS, BUILDINGS, IDEAS, LAYERS,
+    CFG, ERAS, SEASONS, RES, CAPS, JOBS, BUILDINGS, IDEAS, LAYERS,
     create, tick, snapshot, settlementSnapshot, serialize, deserialize,
-    settlements, settlement, capital,
+    settlements, settlement, capital, capitalOf,
+    knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,
-    ideaVisible, canResearch, startResearch,
+    ideaVisible, ideaLocked, canResearch, startResearch,
     totalPop, housingOf, seasonOf, timeLabel, effOf, resCap, storageCap,
     rand, log
   };
