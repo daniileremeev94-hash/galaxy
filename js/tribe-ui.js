@@ -19,10 +19,12 @@
 
   let state = null;
   let selectedId = null;
+  let rightTab = 'jobs';
   let speed = 1440;
   let opened = false;
   let lastTs = 0;
   let saveTimer = 0;
+  let liveAcc = 0;
   let rightSig = '';
   let bottomSig = '';
   let logSig = '';
@@ -43,7 +45,9 @@
 
   function reset() {
     state = T.create('tribe-' + Math.random().toString(36).slice(2, 8));
-    selectedId = null;
+    selectedId = T.capital(state).id;
+    rightTab = 'jobs';
+    leftSig = ''; rightSig = ''; bottomSig = ''; logSig = '';
     save();
     renderAll();
   }
@@ -155,81 +159,163 @@
   }
 
   // ---------- правая панель: управление ----------
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   function renderRight() {
     const box = $('trRight');
     if (!box) return;
     const st = selected();
     if (!st) { box.innerHTML = ''; return; }
+
     if (st.owner !== 0) {
-      box.innerHTML = '<div class="tr-card"><h3>Управление</h3>' +
-        '<div class="small muted">Поселением управляет ИИ. Можно только наблюдать: он сам решает, ' +
-        'что строить и чем занимать жителей.</div></div>';
+      box.innerHTML = renderObserve(st);
       return;
     }
 
+    let html = '<div class="tr-tabs">' +
+      '<button class="tr-tab' + (rightTab === 'jobs' ? ' on' : '') + '" data-rtab="jobs">🛠 Работы</button>' +
+      '<button class="tr-tab' + (rightTab === 'build' ? ' on' : '') + '" data-rtab="build" id="tabBuild">🏗 Стройка' +
+      (st.build ? ' · ' + Math.round(st.build.progress * 100) + '%' : '') + '</button>' +
+      '</div>';
+    html += rightTab === 'build' ? renderBuildTab(st) : renderJobsTab(st);
+    box.innerHTML = html;
+  }
+
+  function renderJobsTab(st) {
     const s = state;
+    const idle = Math.max(0, T.freeWorkers(st) - (st.build ? st.build.workers : 0));
     let html = '<div class="tr-card"><h3>Работы</h3>' +
-      '<div class="small muted" style="margin-bottom:6px">Сколько жителей чем занято.</div>';
+      '<div class="tr-free">Свободных: <b id="freeN">' + idle + '</b> из ' + st.pop + '</div>' +
+      '<div class="tr-joblist">';
+
     for (const j of T.JOBS) {
+      if (j.key === 'explore' || j.key === 'research') continue; // эти — в нижней панели науки
+      if (j.building && !(st.buildings[j.building] > 0)) continue;
       const n = st.jobs[j.key] || 0;
       const cap = T.jobCap(st, j.key);
-      const locked = cap <= 0 && n === 0;
-      html += '<div class="tr-job' + (locked ? ' locked' : '') + '">' +
-        '<div class="tr-job-top"><span>' + j.icon + ' ' + j.name + '</span>' +
-        '<b id="job-n-' + j.key + '">' + n + '</b></div>' +
+      const locked = j.key === 'hunt' && !s.done.bowSpear;
+      const info = jobInfo(s, st, j.key);
+      html += '<div class="tr-job' + (locked ? ' locked' : '') + '" title="' + esc(info) + '">' +
+        '<span class="tr-job-name">' + j.icon + ' ' + j.name + (locked ? ' 🔒' : '') + '</span>' +
         '<input class="tr-slider" type="range" min="0" max="' + Math.max(cap, n) + '" step="1" value="' + n +
-        '" data-job="' + j.key + '"' + (locked ? ' disabled' : '') + '>' +
-        '<div class="tr-io" id="job-io-' + j.key + '">' + jobInfo(s, st, j.key) + '</div>' +
+        '" data-job="' + j.key + '"' + (locked || cap <= 0 ? ' disabled' : '') + '>' +
+        '<b class="tr-job-n" id="job-n-' + j.key + '">' + n + '</b>' +
         '</div>';
     }
     html += '</div>';
 
-    html += '<div class="tr-card"><h3>Мастерская</h3><div class="tr-modes">' +
-      '<button class="tr-mode' + (st.masterMode === 'weapons' ? ' on' : '') + '" data-mode="weapons">Оружие</button>' +
-      '<button class="tr-mode' + (st.masterMode === 'tools' ? ' on' : '') + '" data-mode="tools"' +
-      (s.done.stoneTools ? '' : ' disabled title="Сначала изучите каменные инструменты"') + '>Инструменты</button>' +
-      '</div><div class="small muted">' + (st.masterMode === 'tools'
-        ? '1.5 инструмента в час. Каменные могут ломаться.'
-        : '2 оружия в час. Охотнику нужно 2 оружия.') + '</div></div>';
+    if ((st.buildings.workshop || 0) > 0) {
+      html += '<div class="tr-craft">' +
+        '<div class="tr-craft-top"><span>🛠 Мастерская</span><b>' + (st.jobs.master || 0) + '</b></div>' +
+        '<div class="tr-modes">' +
+        '<button class="tr-mode' + (st.masterMode === 'weapons' ? ' on' : '') + '" data-mode="weapons" title="2 оружия в час">Оружие</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'tools' ? ' on' : '') + '" data-mode="tools"' +
+        (s.done.stoneTools ? ' title="1.5 инструмента в час"' : ' disabled title="Сначала изучите каменные инструменты"') +
+        '>Инструменты</button>' +
+        '</div></div>';
+    }
 
-    // стройка
-    html += '<div class="tr-card"><h3>Стройка</h3>';
+    if ((st.buildings.smelter || 0) > 0) {
+      if (st.smelt.mastery >= 1) {
+        html += '<div class="tr-row tr-smelt-done"><span>🔥 Плавильня</span><b>освоена</b></div>';
+      } else {
+        html += '<div class="tr-smelt">' +
+          '<div class="tr-row"><span>🔥 Плавильня</span><b id="smeltPct">' +
+          Math.round(st.smelt.mastery * 100) + '%</b></div>' +
+          '<div class="tr-bar"><i id="smeltBar" style="width:' + (st.smelt.mastery * 100) + '%"></i></div>' +
+          '<div class="small muted" id="smeltInfo">Мастер учится: руда и дерево уходят, медь пока не выходит.</div>' +
+          '</div>';
+      }
+    }
+
+    html += '</div>';
+    return html;
+  }
+
+  function renderBuildTab(st) {
+    const s = state;
+    let html = '<div class="tr-card"><h3>Стройка</h3>';
     if (st.build) {
       const def = T.BUILDINGS[st.build.key];
       const free = T.freeWorkers(st);
       html += '<div class="tr-row"><span>' + def.icon + ' ' + def.name + '</span>' +
         '<b id="buildPct">' + Math.round(st.build.progress * 100) + '%</b></div>' +
         '<div class="tr-bar"><i id="buildBar" style="width:' + (st.build.progress * 100) + '%"></i></div>' +
-        '<div class="tr-job-top" style="margin-top:8px"><span>Людей на стройке</span><b id="buildWorkersN">' + st.build.workers + '</b></div>' +
+        '<div class="tr-job-top" style="margin-top:8px"><span>Людей на стройке</span><b id="buildWorkersN">' +
+        st.build.workers + '</b></div>' +
         '<input class="tr-slider" type="range" min="0" max="' + Math.max(1, free) + '" step="1" value="' +
         Math.min(st.build.workers, free) + '" data-build="1">' +
         '<div class="small muted" id="buildEta">' + buildEta(st) + '</div>';
     } else {
       for (const key in T.BUILDINGS) {
         const def = T.BUILDINGS[key];
+        const count = st.buildings[key] || 0;
+        if (count >= def.max) {
+          html += '<div class="tr-build-row tr-build-done">' +
+            '<div class="tr-build-main"><div class="tr-build-name">' + def.icon + ' ' + def.name + '</div></div>' +
+            '<span class="tr-count">' + count + ' / ' + def.max + '</span>' +
+            '</div>';
+          continue;
+        }
         const chk = T.canBuild(s, st.id, key);
         const cost = Object.keys(def.cost).map(k => T.RES[k].icon + ' ' + def.cost[k]).join(' ');
+        const hard = !chk.ok && !/^Не хватает/.test(chk.why);
         html += '<div class="tr-build-row">' +
-          '<span class="tr-build-name">' + def.icon + ' ' + def.name +
-          '<div class="small muted">' + cost + ' · ' + T.buildHours(key, 1).toFixed(0) + ' ч (1 чел.)</div></span>' +
-          '<span class="tr-count">' + (st.buildings[key] || 0) + '</span>' +
+          '<div class="tr-build-main">' +
+          '<div class="tr-build-name">' + def.icon + ' ' + def.name + '</div>' +
+          '<div class="small muted">' + cost + ' · ' + T.buildHours(key, 1).toFixed(0) + ' ч (1 чел.)</div>' +
+          (hard ? '<div class="tr-lock">' + esc(chk.why) + '</div>' : '') +
+          '</div>' +
+          '<span class="tr-count">' + count + '</span>' +
           '<button class="tr-btn' + (chk.ok ? ' primary' : '') + '" data-build-start="' + key + '"' +
-          (chk.ok ? '' : ' disabled title="' + chk.why + '"') + '>+</button>' +
+          (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>+</button>' +
           '</div>';
       }
     }
     html += '</div>';
+    return html;
+  }
 
-    if ((st.buildings.smelter || 0) > 0) {
-      html += '<div class="tr-card"><h3>Плавильня</h3>' +
-        '<div class="tr-row"><span>Освоение</span><b id="smeltPct">' + Math.round(st.smelt.mastery * 100) + '%</b></div>' +
-        '<div class="tr-bar"><i id="smeltBar" style="width:' + (st.smelt.mastery * 100) + '%"></i></div>' +
-        '<div class="small muted" id="smeltInfo" style="margin-top:6px">' + (st.smelt.mastery < 1
-          ? 'Мастер учится: руда и дерево уходят, медь пока не выходит.'
-          : 'Плавит медь: нужен работник «Плавка».') + '</div></div>';
+  function renderObserve(st) {
+    let html = '<div class="tr-card"><h3>Наблюдение</h3>' +
+      '<div class="small muted">Поселением управляет ИИ: сам распределяет жителей и строит. ' +
+      'Управлять нельзя, только наблюдать.</div>' +
+      '<div class="tr-row"><span>Население</span><b id="obsPop">' + st.pop + '</b></div>' +
+      '<div class="tr-row"><span>Жильё</span><b id="obsHouse">' + T.housingOf(st) + '</b></div>' +
+      '<div class="tr-row"><span>Счастье</span><b>' + Math.round(st.happiness) + '</b></div>' +
+      '</div>';
+
+    html += '<div class="tr-card"><h3>Чем заняты</h3><div class="tr-chips">' + jobChips(st) + '</div>';
+    if (st.build) {
+      html += '<div class="tr-row" style="margin-top:8px"><span>' + T.BUILDINGS[st.build.key].icon + ' ' +
+        T.BUILDINGS[st.build.key].name + '</span><b>' + Math.round(st.build.progress * 100) + '%</b></div>' +
+        '<div class="tr-bar"><i style="width:' + (st.build.progress * 100) + '%"></i></div>';
     }
+    html += '<h3 style="margin-top:10px">Постройки</h3><div class="tr-chips">' + buildingChips(st) + '</div>';
+    html += '</div>';
+    return html;
+  }
 
-    box.innerHTML = html;
+  function jobChips(st) {
+    let out = '';
+    for (const j of T.JOBS) {
+      const n = st.jobs[j.key] || 0;
+      if (n > 0) out += '<span class="tr-chip">' + j.icon + ' ' + n + '</span>';
+    }
+    return out || '<span class="small muted">никто не назначен</span>';
+  }
+
+  function buildingChips(st) {
+    let out = '';
+    for (const key in st.buildings) {
+      const n = st.buildings[key] || 0;
+      if (n > 0) out += '<span class="tr-chip">' + T.BUILDINGS[key].icon + ' ' + n + '</span>';
+    }
+    return out || '<span class="small muted">построек нет</span>';
   }
 
   function jobInfo(s, st, key) {
@@ -261,23 +347,47 @@
   }
 
   // ---------- нижняя панель: исследования и хроника ----------
+  function researchStalled(s) {
+    if (!s.research) return false;
+    const idea = T.IDEAS[s.research.key];
+    const cap = T.capital(s);
+    for (const k in idea.cost) {
+      const perHour = idea.cost[k] * 0.75 / idea.hours;
+      if ((cap.res[k] || 0) + 1e-9 < perHour) return true;
+    }
+    return false;
+  }
+
+  function researchStatus(s) {
+    if (!s.research) return { text: '', cls: '' };
+    if (T.snapshot(s).researchers <= 0) return { text: 'назначьте исследователей', cls: 'warn' };
+    if (researchStalled(s)) return { text: 'не хватает ресурсов', cls: 'warn' };
+    return { text: 'идёт работа', cls: 'ok' };
+  }
+
   function renderBottom() {
     const box = $('trBottom');
     if (!box) return;
     const s = state;
+    const sn = T.snapshot(s);
+    const sel = selected();
+    const sci = sel && sel.owner === 0 ? sel : T.capital(s);
     let html = '<div class="tr-card tr-research"><h3>Исследования · общие для планеты</h3>';
+    html += scienceRow(sci);
 
     if (s.research) {
       const idea = T.IDEAS[s.research.key];
+      const st = researchStatus(s);
       html += '<div class="tr-row"><span>' + idea.icon + ' ' + idea.name + '</span>' +
         '<b id="resPct">' + Math.round(s.research.progress / s.research.need * 100) + '%</b></div>' +
         '<div class="tr-bar"><i id="resBar" style="width:' + (s.research.progress / s.research.need * 100) + '%"></i></div>' +
         '<div class="small muted" style="margin-top:6px">Исследователи: <b id="researchersN">' +
-        T.snapshot(s).researchers + '</b> · <span id="resStatus">' +
-        (T.snapshot(s).researchers ? 'идёт работа' : 'назначьте исследователей в поселении') + '</span></div>';
+        sn.researchers + '</b> · <span id="resStatus" class="tr-status ' + st.cls + '">' +
+        st.text + '</span></div>';
     } else {
       const list = Object.keys(T.IDEAS).filter(k => T.ideaVisible(s, k));
       if (!list.length) html += '<div class="small muted">Новых идей пока нет.</div>';
+      html += '<div class="tr-ideas">';
       for (const key of list) {
         const idea = T.IDEAS[key];
         const chk = T.canResearch(s, key);
@@ -288,9 +398,10 @@
           '<div class="tr-idea-reason">Почему: ' + idea.reason + '</div>' +
           '<div class="tr-idea-foot"><span class="small muted">' + cost + ' · ' + idea.hours + ' ч</span>' +
           '<button class="tr-btn' + (chk.ok ? ' primary' : '') + '" data-research="' + key + '"' +
-          (chk.ok ? '' : ' disabled title="' + chk.why + '"') + '>Исследовать</button></div>' +
+          (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>Исследовать</button></div>' +
           '</div>';
       }
+      html += '</div>';
     }
 
     html += '<div class="tr-layer">' +
@@ -311,6 +422,22 @@
     updateLayer();
   }
 
+  function scienceRow(st) {
+    return '<div class="tr-sci">' +
+      scienceSlider(st, 'research', '📖 Исследователи') +
+      scienceSlider(st, 'explore', '🔭 Разведчики') +
+      '</div>';
+  }
+
+  function scienceSlider(st, key, label) {
+    const n = st.jobs[key] || 0;
+    const cap = T.jobCap(st, key);
+    return '<span class="tr-sci-label" title="' + esc(jobInfo(state, st, key)) + '">' + label + '</span>' +
+      '<input class="tr-slider" type="range" min="0" max="' + Math.max(cap, n) + '" step="1" value="' + n +
+      '" data-job="' + key + '">' +
+      '<b id="job-n-' + key + '">' + n + '</b>';
+  }
+
   function updateLayer() {
     const s = state;
     const sn = T.snapshot(s);
@@ -321,7 +448,7 @@
     } else {
       setText('layerPct', Math.round(sn.layerProgress * 100) + '%');
       setWidth('layerBar', sn.layerProgress * 100);
-      setText('layerInfo', sn.layer.name + ' · ' + sn.layer.hours + ' ч работы разведчиков · ' +
+      setText('layerInfo', sn.layer.name + ' · ' + sn.layer.hours + ' ч · ' +
         (s.explore.layer + 1) + ' / ' + T.LAYERS.length);
     }
     if (sn.deposits.copper > 0) setText('depositInfo', 'Медное месторождение: ' + sn.deposits.copper);
@@ -348,11 +475,14 @@
     setText('trClock', sn.time);
     setText('trSeason', sn.season.icon + ' ' + sn.season.name);
 
-    for (const st of s.planet.settlements) {
-      setText('marker-pop-' + st.id, st.pop);
+    for (const it of s.planet.settlements) {
+      setText('marker-pop-' + it.id, it.pop);
     }
 
     const st = selected();
+    const capSn = T.settlementSnapshot(s, T.capital(s));
+    setText('trHappy', '☺ ' + (st ? T.settlementSnapshot(s, st).happiness : capSn.happiness));
+
     if (st) {
       const ss = T.settlementSnapshot(s, st);
       setText('selPop', ss.pop);
@@ -377,7 +507,6 @@
       if (st.owner === 0) {
         for (const j of T.JOBS) {
           setText('job-n-' + j.key, st.jobs[j.key] || 0);
-          setText('job-io-' + j.key, jobInfo(s, st, j.key));
           const input = document.querySelector('[data-job="' + j.key + '"]');
           if (input && document.activeElement !== input) {
             const cap = T.jobCap(st, j.key);
@@ -386,6 +515,8 @@
             input.disabled = cap <= 0 && (st.jobs[j.key] || 0) === 0;
           }
         }
+        setText('obsPop', st.pop);
+        setText('obsHouse', T.housingOf(st));
         if (st.build) {
           setText('buildPct', Math.round(st.build.progress * 100) + '%');
           setWidth('buildBar', st.build.progress * 100);
@@ -397,6 +528,8 @@
             bi.value = Math.min(st.build.workers, T.freeWorkers(st));
           }
         }
+        setText('tabBuild', '🏗 Стройка' + (st.build ? ' · ' + Math.round(st.build.progress * 100) + '%' : ''));
+        setText('freeN', Math.max(0, T.freeWorkers(st) - (st.build ? st.build.workers : 0)));
         if ((st.buildings.smelter || 0) > 0) {
           setText('smeltPct', Math.round(st.smelt.mastery * 100) + '%');
           setWidth('smeltBar', st.smelt.mastery * 100);
@@ -404,6 +537,9 @@
             ? 'Мастер учится: руда и дерево уходят, медь пока не выходит.'
             : 'Плавит медь: нужен работник «Плавка».');
         }
+      } else {
+        setText('obsPop', st.pop);
+        setText('obsHouse', T.housingOf(st));
       }
     }
 
@@ -411,21 +547,32 @@
     if (s.research) {
       setText('resPct', Math.round(s.research.progress / s.research.need * 100) + '%');
       setWidth('resBar', s.research.progress / s.research.need * 100);
+      const rst = researchStatus(s);
+      setText('resStatus', rst.text);
+      const rse = $('resStatus');
+      if (rse) rse.className = 'tr-status ' + rst.cls;
     }
     setText('researchersN', sn.researchers);
-    setText('resStatus', sn.researchers ? 'идёт работа' : 'назначьте исследователей в поселении');
     updateLayer();
 
     // структурные изменения
     const lSig = [selectedId, st && st.build ? st.build.key : '-',
-      st ? (st.buildings.warehouse || 0) : 0].join('|');
+      st ? JSON.stringify(st.buildings) : '-'].join('|');
     if (lSig !== leftSig) { leftSig = lSig; renderLeft(); }
 
-    const rSig = [selectedId, st && st.build ? st.build.key : '-', Object.keys(s.done).sort().join(','),
-      st ? st.masterMode : '-', st && st.buildings.smelter ? 1 : 0].join('|');
-    if (rSig !== rightSig) { rightSig = rSig; renderRight(); }
+    const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
+      st ? JSON.stringify(st.buildings) : '-', st && st.owner === 0 ? st.masterMode : '-',
+      Object.keys(s.done).sort().join(','), st ? st.pop : '-',
+      st && st.smelt.mastery >= 1 ? 1 : 0];
+    if (st && st.owner !== 0) {
+      rSig.push(Object.values(st.jobs).join(','), st.build ? Math.round(st.build.progress * 20) : '-');
+    } else if (st && rightTab === 'build' && !st.build) {
+      rSig.push(Object.keys(T.BUILDINGS).map(k => T.canBuild(s, st.id, k).ok ? 1 : 0).join(''));
+    }
+    const rKey = rSig.join('|');
+    if (rKey !== rightSig) { rightSig = rKey; renderRight(); }
 
-    const bSig = [s.research ? s.research.key : '-', Object.keys(s.done).sort().join(','),
+    const bSig = [selectedId, s.research ? s.research.key : '-', Object.keys(s.done).sort().join(','),
       s.explore.layer, s.flags.copper ? 1 : 0, hideSum(s),
       Object.keys(T.IDEAS).filter(k => T.ideaVisible(s, k)).join(',')].join('|');
     if (bSig !== bottomSig) { bottomSig = bSig; renderBottom(); }
@@ -477,8 +624,15 @@
         renderPlanet(); renderLeft(); renderRight(); updateLive();
         return;
       }
+      const rt = t.getAttribute('data-rtab');
+      if (rt) { rightTab = rt; rightSig = ''; renderRight(); updateLive(); return; }
       const sp = t.getAttribute('data-speed');
-      if (sp != null) { speed = Number(sp); renderSpeeds(); return; }
+      if (sp != null) {
+        speed = Number(sp);
+        renderSpeeds();
+        if (speed === 0) save();
+        return;
+      }
 
       const st = selected();
       if (!st || st.owner !== 0) return;
@@ -490,14 +644,20 @@
       if (bs) {
         const r = T.startBuild(state, st.id, bs);
         if (!r.ok) toast(r.why);
-        else { rightSig = ''; renderRight(); renderLeft(); updateLive(); }
+        else {
+          rightTab = 'build';
+          rightSig = ''; renderRight(); renderLeft(); updateLive();
+        }
         return;
       }
       const rk = t.getAttribute('data-research');
       if (rk) {
         const r = T.startResearch(state, rk);
         if (!r.ok) toast(r.why);
-        else { bottomSig = ''; renderBottom(); updateLive(); }
+        else {
+          bottomSig = ''; renderBottom(); updateLive();
+          if (T.snapshot(state).researchers <= 0) toast('Идея принята. Назначьте исследователей в панели работ.');
+        }
         return;
       }
     });
@@ -522,17 +682,22 @@
     if (dt > 0.5) dt = 0.5;
     if (speed > 0) {
       T.tick(state, dt * speed / 3600);
+      liveAcc += dt;
       saveTimer += dt;
+      if (liveAcc >= 0.15) { liveAcc = 0; updateLive(); }
       if (saveTimer > 5) { saveTimer = 0; save(); }
     }
-    updateLive();
   }
 
   function open() {
     if (!state) state = load();
     if (!state) state = T.create('tribe-' + Math.random().toString(36).slice(2, 8));
+    if (selectedId == null || !T.settlement(state, selectedId)) {
+      selectedId = T.capital(state).id;
+    }
     opened = true;
     lastTs = 0;
+    liveAcc = 0;
     $('tribe').classList.remove('hidden');
     renderAll();
     requestAnimationFrame(frame);
@@ -549,6 +714,8 @@
     bind();
     const btn = $('menuTribe');
     if (btn) btn.onclick = open;
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

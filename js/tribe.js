@@ -59,8 +59,8 @@
     { key: 'wood',     name: 'Дерево',         icon: '🌲', fixed: Infinity },
     { key: 'stone',    name: 'Камень',         icon: '⛰', fixed: Infinity },
     { key: 'hunt',     name: 'Охота',          icon: '🏹', fixed: Infinity, armed: true },
-    { key: 'tanner',   name: 'Кожевник',       icon: '🟫', fixed: 1 },
-    { key: 'master',   name: 'Мастер',         icon: '🛠', fixed: 1 },
+    { key: 'tanner',   name: 'Кожевник',       icon: '🟫', fixed: 1, building: 'tanner' },
+    { key: 'master',   name: 'Мастер',         icon: '🛠', fixed: 1, building: 'workshop' },
     { key: 'explore',  name: 'Разведка',       icon: '🔭', fixed: Infinity },
     { key: 'research', name: 'Исследования',   icon: '📖', fixed: Infinity },
     { key: 'mine',     name: 'Шахта',          icon: '⛏', fixed: 4, building: 'mine' },
@@ -202,7 +202,10 @@
         settlements: [own, other]
       }
     };
-    for (const st of s.planet.settlements) st.housing = housingOf(st);
+    for (const st of s.planet.settlements) {
+      st.housing = housingOf(st);
+      st._bowSpear = !!s.done.bowSpear;
+    }
     log(s, 'Племя основано на планете. Поселений: 2.', 'start');
     return s;
   }
@@ -240,7 +243,8 @@
     if (def.building && !(st.buildings[def.building] > 0)) return 0;
     const current = st.jobs[key] || 0;
     const others = Math.max(0, assignedWorkers(st) - current);
-    const freeFor = Math.max(0, st.pop - others);
+    const buildUse = st.build ? (st.build.workers || 0) : 0;
+    const freeFor = Math.max(0, st.pop - others - buildUse);
     if (def.fixed !== Infinity) return Math.min(def.fixed, freeFor);
     if (def.armed) {
       if (!st._bowSpear) return 0;
@@ -317,6 +321,7 @@
     const st = settlement(s, sid);
     if (!st || !st.build) return 0;
     st.build.workers = clamp(Math.round(n), 0, freeWorkers(st));
+    normalizeJobs(s, st);
     return st.build.workers;
   }
 
@@ -387,6 +392,7 @@
     if (totalPop(st) >= housingOf(st)) list.push('dwelling');
     if (!(st.buildings.well > 0)) list.push('well');
     if (!(st.buildings.tanner > 0) && st.res.hide > 0) list.push('tanner');
+    if (!(st.buildings.workshop > 0) && s.done.bowSpear) list.push('workshop');
     if (st.res.wood > resCap(st, 'wood') * 0.85 && (st.buildings.warehouse || 0) < 2) list.push('warehouse');
     for (const key of list) {
       if (canBuild(s, st.id, key).ok) { startBuild(s, st.id, key); return; }
@@ -423,7 +429,8 @@
       take('water', Math.ceil(waterNeed / (4 * eff)));
 
       // оружие и охота
-      if (s.done.bowSpear && st.res.wood > 15 && (st.res.weapons || 0) < 4) take('master', 1);
+      if (s.done.bowSpear && (st.buildings.workshop || 0) > 0 &&
+          st.res.wood > 15 && (st.res.weapons || 0) < 4) take('master', 1);
       const armed = Math.floor((st.res.weapons || 0) / 2);
       if (armed > 0) take('hunt', Math.min(2, armed));
       if (st.res.hide > 2 && (st.buildings.tanner || 0) > 0) take('tanner', 1);
@@ -755,7 +762,9 @@
         food: resCap(st, 'food'), water: resCap(st, 'water'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
         ore: resCap(st, 'ore'), copper: resCap(st, 'copper'),
-        hide: resCap(st, 'hide'), clothes: resCap(st, 'clothes')
+        hide: resCap(st, 'hide'), clothes: resCap(st, 'clothes'),
+        weapons: resCap(st, 'weapons'), tools: resCap(st, 'tools'),
+        dishes: resCap(st, 'dishes'), scrap: resCap(st, 'scrap')
       }
     };
   }
@@ -808,6 +817,8 @@
       st.housing = housingOf(st);
       st.hungry = st.hungry || 0;
       st.aiNext = st.aiNext || 0;
+      st._bowSpear = !!s.done.bowSpear;
+      normalizeJobs(s, st);
     }
     return s;
   }

@@ -133,7 +133,39 @@ assert.ok(nb.res.food > 0, 'ИИ не морит голодом');
 assert.ok((nb.buildings.dwelling || 0) >= 3, 'ИИ построил новое жильё (жилищ: ' + (nb.buildings.dwelling || 0) + ')');
 assert.ok(T.settlement(ai, 1).res.food > 0, 'ваше племя не пострадало от ИИ');
 
-// 14. Сохранение и загрузка
+// 14. Работы требуют постройки: кожевник — кожевню, мастер — мастерскую
+const need = T.create('job-req');
+const nst = T.settlement(need, 1);
+nst.buildings.tanner = 0;
+nst.buildings.workshop = 0;
+assert.equal(T.jobCap(nst, 'tanner'), 0, 'без кожевни кожевник не нужен');
+assert.equal(T.jobCap(nst, 'master'), 0, 'без мастерской мастер не работает');
+T.setJob(need, 1, 'tanner', 1);
+assert.equal(nst.jobs.tanner, 0, 'кожевника нельзя назначить без кожевни');
+
+// 15. Стройка и работы не занимают одного человека дважды
+const book = T.create('build-book');
+const bst = T.settlement(book, 1);
+for (const j of T.JOBS) bst.jobs[j.key] = 0;
+bst.jobs.food = 7;
+assert.ok(T.startBuild(book, 1, 'warehouse').ok, 'стройка склада началась');
+T.setBuildWorkers(book, 1, 1);
+assert.equal(bst.build.workers, 1, 'на стройке один человек');
+T.setJob(book, 1, 'food', 8);
+let booked = bst.build.workers;
+for (const j of T.JOBS) booked += bst.jobs[j.key] || 0;
+assert.ok(booked <= bst.pop, 'люди не задвоены: занято ' + booked + ' из ' + bst.pop);
+assert.equal(bst.jobs.food, 7, 'свободный человек остаётся на стройке');
+
+// 16. Загрузка нормализует перегруженные работы
+const over = T.serialize(T.create('over-jobs'));
+over.planet.settlements[0].jobs.food = 99;
+const overS = T.deserialize(over);
+let overTotal = 0;
+for (const j of T.JOBS) overTotal += T.settlement(overS, 1).jobs[j.key] || 0;
+assert.ok(overTotal <= T.settlement(overS, 1).pop, 'после загрузки работы не больше населения');
+
+// 17. Сохранение и загрузка
 const raw = JSON.parse(JSON.stringify(T.serialize(s)));
 const s2 = T.deserialize(raw);
 assert.ok(s2, 'состояние загрузилось');
