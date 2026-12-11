@@ -1,6 +1,6 @@
-﻿/* Проверка модели племени: планета, поселения, работы, стройка, исследования,
-   знания у каждого свои, разведка поверхности и воды, самородки меди, голод,
-   сохранение/загрузка.
+﻿/* Проверка модели племени: планета, поселения, работы, стройка, знания у каждого свои,
+   дерево идей с зависимостями, разведка поверхности и воды, самородки меди,
+   утепление жилищ, брак, голод, сохранение/загрузка.
    Запуск: node test/tribe.js */
 const assert = require('node:assert/strict');
 const T = require('../js/tribe.js');
@@ -40,6 +40,12 @@ for (const k in own(s).res) assert.ok(own(s).res[k] >= -1e-6, 'ресурс уш
 assert.ok(own(s).res.food > 0, 'еда закончилась за сутки');
 assert.ok(own(s).res.water > 0, 'вода закончилась за сутки');
 
+// 3a. Колодец даёт воду сам, и это объяснено в сводке
+const snWell = T.settlementSnapshot(s, own(s));
+assert.equal(snWell.waterFromWell, 4, 'колодец даёт +4 воды в час');
+assert.ok(Math.abs(snWell.waterFromJobs + snWell.waterFromWell - snWell.waterUse - snWell.waterRate) < 0.02,
+  'баланс воды сходится: работы + колодец − жители');
+
 // 4. Знания у каждого племени свои
 const iso = T.create('iso');
 assert.notEqual(T.knowledgeOf(iso, 0), T.knowledgeOf(iso, 1), 'у племён разные знания');
@@ -72,19 +78,30 @@ assert.ok(T.jobCap(s, own(s), 'hunt') >= 1, 'охотников можно во�
 setJobs(s, { food: 3, water: 1, hunt: 1, wood: 1, stone: 1, explore: 1 });
 runUntil(s, () => own(s).res.hide >= 5, 30, 'кожа с охоты');
 
-// 8. Разведка поверхности находит самородки меди
+// 8. Разведка поверхности находит самородки, но собирать их ещё не умеют
 runUntil(s, () => T.myKnowledge(s).found.copper, 60, 'самородки меди на поверхности');
 assert.ok(T.myKnowledge(s).deposits.copper > 0, 'запас самородков найден');
-assert.ok(T.ideaVisible(s, 'copperSmelt', 0), 'идея плавки меди видна');
+assert.equal(T.jobCap(s, own(s), 'nuggets'), 0, 'без идеи самородки не собирают');
+assert.ok(!T.knows(s, 0, 'nuggets'), 'идеи сбора самородков ещё нет');
+assert.equal(T.ideaState(s, 'copperSmelt', 0).state, 'locked', 'плавка закрыта без сбора самородков');
 
-// 9. Вода — второй этап разведки, открывает водные идеи
+// 9. Догадка «Сбор самородков» открывает работу и путь к плавке
+setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, explore: 1, research: 1 });
+assert.ok(T.startResearch(s, 'nuggets').ok, 'старт идеи сбора самородков');
+runUntil(s, () => T.knows(s, 0, 'nuggets'), 40, 'сбор самородков');
+assert.ok(T.jobCap(s, own(s), 'nuggets') > 0, 'после идеи самородки можно собирать');
+assert.ok(T.ideaVisible(s, 'copperSmelt', 0), 'плавка меди стала видна');
+
+// 10. Вода — второй этап разведки, открывает водные идеи
 runUntil(s, () => T.myKnowledge(s).explore.layer > 1, 60, 'разведка воды');
 assert.ok(T.ideaVisible(s, 'fishing', 0), 'после воды доступно рыболовство');
-assert.ok(T.ideaVisible(s, 'cleanWater', 0), 'после воды доступна чистая вода');
+assert.ok(T.ideaVisible(s, 'cleanWater', 0), 'после воды доступно кипячение воды');
+assert.equal(T.ideaLocked(s, 'warmHouses', 0), 'Сначала изучите «Дубление кожи»', 'утепление требует дубление');
+assert.equal(T.ideaLocked(s, 'netting', 0), 'Сначала изучите «Рыболовство»', 'сети требуют рыболовство');
 
-// 10. Дальше воды в эпохе племени не пройти
+// 11. Дальше воды в эпохе племени не пройти
 const gate = T.create('era-gate');
-const gst = T.settlement(gate, 1);
+const gst = own(gate);
 for (const j of T.JOBS) gst.jobs[j.key] = 0;
 gst.jobs.food = 4; gst.jobs.water = 2; gst.jobs.explore = 2;
 T.normalizeJobs(gate, gst);
@@ -94,13 +111,13 @@ assert.equal(T.snapshot(gate).layerOpen, false, 'недра закрыты в э
 T.tick(gate, 24);
 assert.equal(T.knowledgeOf(gate, 0).explore.layer, 2, 'в эпоху племени дальше не пройти');
 
-// 11. Плавка меди, сбор самородков и плавильня
+// 12. Плавка меди, сбор самородков и возврат брака
 setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, explore: 1, research: 1 });
 assert.ok(T.startResearch(s, 'copperSmelt').ok, 'старт плавки меди');
 runUntil(s, () => T.knows(s, 0, 'copperSmelt'), 40, 'плавка меди');
 
 const depBefore = T.myKnowledge(s).deposits.copper;
-setJobs(s, { food: 2, water: 1, nuggets: 2, smelter: 0 });
+setJobs(s, { food: 2, water: 1, nuggets: 2 });
 runUntil(s, () => own(s).res.ore >= 6, 60, 'сбор самородков');
 assert.ok(T.myKnowledge(s).deposits.copper < depBefore, 'поверхностный запас уменьшился');
 
@@ -114,7 +131,33 @@ runUntil(s, () => own(s).smelt.mastery >= 1, 80, 'освоение плавки'
 runUntil(s, () => own(s).res.copper >= 1, 30, 'первая медь');
 assert.ok(own(s).res.scrap > 0, 'во время освоения шёл брак');
 
-// 12. Стройка ускоряется людьми, но с убывающей отдачей
+const scrapBefore = own(s).res.scrap;
+const copperBefore = own(s).res.copper;
+T.tick(s, 6);
+assert.ok(own(s).res.scrap < scrapBefore, 'брак переплавляют, он не копится мёртвым грузом');
+assert.ok(own(s).res.copper > copperBefore, 'из брака выходит немного меди');
+
+// 13. Утепление: сначала идея (и дубление), потом дерево и кожа на каждое жилище
+// набираем кожу на исследование и утепление
+setJobs(s, { food: 3, water: 1, hunt: 2, wood: 1, stone: 1, explore: 1 });
+runUntil(s, () => own(s).res.hide >= 14, 60, 'кожа для дубления и утепления');
+setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, tanner: 1, explore: 1, research: 1 });
+assert.ok(T.startResearch(s, 'tanning').ok, 'старт дубления кожи');
+runUntil(s, () => T.knows(s, 0, 'tanning'), 40, 'дубление кожи');
+setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, explore: 1, research: 1 });
+own(s).res.hide = Math.max(own(s).res.hide, 12);
+assert.ok(T.startResearch(s, 'warmHouses').ok, 'старт утепления жилищ');
+runUntil(s, () => T.knows(s, 0, 'warmHouses'), 40, 'утепление жилищ');
+
+const insBefore = own(s).insulated || 0;
+own(s).res.wood = 20;
+own(s).res.hide = 10;
+assert.ok(T.canInsulate(s, 1).ok, 'жилище можно утеплить');
+assert.ok(T.insulate(s, 1).ok, 'утепление сработало');
+assert.equal(own(s).insulated, insBefore + 1, 'утеплено одно жилище');
+assert.ok(own(s).res.wood < 20 && own(s).res.hide < 10, 'утепление стоило дерево и кожу');
+
+// 14. Стройка ускоряется людьми, но с убывающей отдачей
 const h1 = T.buildHours('dwelling', 1);
 const h2 = T.buildHours('dwelling', 2);
 const h3 = T.buildHours('dwelling', 3);
@@ -123,22 +166,30 @@ assert.ok(h2 < h1 && h4 < h2, 'больше людей — быстрее');
 assert.ok(h1 - h2 > h2 - h3 && h2 - h3 > h3 - h4, 'отдача убывающая');
 assert.ok(Math.abs(h2 - h1 / 2) < 0.01, 'двое работают вдвое быстрее');
 
-// 13. Перенаселение и новый дом
+// 15. Перенаселение и новый дом
 const before = T.housingOf(own(s));
 assert.ok(T.startBuild(s, 1, 'dwelling').ok, 'можно строить жилище');
 T.setBuildWorkers(s, 1, 2);
 runUntil(s, () => !own(s).build, 40, 'жилище построено');
 assert.ok(T.housingOf(own(s)) > before, 'жильё выросло');
 
-// 14. Лимиты ресурсов жёсткие
+// 16. Сосед не строится бесконечно: 30 жилищ — предел, планета кормит 120
+const cap30 = own(s);
+cap30.buildings.dwelling = 30;
+cap30.pop = 120;
+cap30.children = [];
+assert.equal(T.housingOf(cap30), 120, '30 жилищ = 120 мест');
+assert.equal(T.canBuild(s, 1, 'dwelling').ok, false, 'сверх лимита планеты жилище не строят');
+
+// 17. Лимиты ресурсов жёсткие
 assert.ok(T.resCap(own(s), 'food') <= 60 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + 1e-9,
   'лимит еды не раздувается');
 T.tick(s, 24 * 3);
 assert.ok(own(s).res.food <= T.resCap(own(s), 'food') + 1e-6, 'еда не выше лимита');
 
-// 15. Голод убивает быстро
+// 18. Голод убивает быстро
 const hungry = T.create('starve');
-const hst = T.settlement(hungry, 1);
+const hst = own(hungry);
 hst.res.food = 0;
 hst.res.water = 0;
 for (const j of T.JOBS) hst.jobs[j.key] = 0;
@@ -146,7 +197,7 @@ const popBefore = hst.pop;
 T.tick(hungry, 24);
 assert.ok(hst.pop < popBefore, 'за сутки голода население сократилось');
 
-// 16. ИИ соседнего поселения живёт и развивается
+// 19. ИИ соседнего поселения живёт и развивается, но игрок не видит его дел
 const ai = T.create('ai-test');
 T.tick(ai, 24 * 4);
 const nb = T.settlement(ai, 2);
@@ -155,12 +206,14 @@ for (const j of T.JOBS) nj += nb.jobs[j.key] || 0;
 assert.ok(nb.pop > 0, 'сосед жив');
 assert.ok(nj > 0, 'ИИ распределяет работы');
 assert.ok(nb.res.food > 0, 'ИИ не морит голодом');
-assert.ok((nb.buildings.dwelling || 0) >= 2, 'ИИ построил новое жильё (жилищ: ' + (nb.buildings.dwelling || 0) + ')');
+assert.ok((nb.buildings.dwelling || 0) >= 2, 'ИИ построил новое жильё');
 assert.ok(T.settlement(ai, 1).res.food > 0, 'ваше племя не пострадало от ИИ');
+assert.ok(!ai.chronicle.some(c => c.text.indexOf('Соседнее племя') === 0),
+  'в хронике нет событий чужого племени');
 
-// 17. Работы требуют постройки: кожевник — кожевню, мастер — мастерскую
+// 20. Работы требуют постройки: кожевник — кожевню, мастер — мастерскую
 const need = T.create('job-req');
-const nst = T.settlement(need, 1);
+const nst = own(need);
 nst.buildings.tanner = 0;
 nst.buildings.workshop = 0;
 assert.equal(T.jobCap(need, nst, 'tanner'), 0, 'без кожевни кожевник не нужен');
@@ -168,9 +221,9 @@ assert.equal(T.jobCap(need, nst, 'master'), 0, 'без мастерской ма
 T.setJob(need, 1, 'tanner', 1);
 assert.equal(nst.jobs.tanner, 0, 'кожевника нельзя назначить без кожевни');
 
-// 18. Стройка и работы не занимают одного человека дважды
+// 21. Стройка и работы не занимают одного человека дважды
 const book = T.create('build-book');
-const bst = T.settlement(book, 1);
+const bst = own(book);
 for (const j of T.JOBS) bst.jobs[j.key] = 0;
 bst.jobs.food = 7;
 assert.ok(T.startBuild(book, 1, 'warehouse').ok, 'стройка склада началась');
@@ -182,7 +235,7 @@ for (const j of T.JOBS) booked += bst.jobs[j.key] || 0;
 assert.ok(booked <= bst.pop, 'люди не задвоены: занято ' + booked + ' из ' + bst.pop);
 assert.equal(bst.jobs.food, 7, 'свободный человек остаётся на стройке');
 
-// 19. Загрузка нормализует перегруженные работы
+// 22. Загрузка нормализует перегруженные работы
 const over = T.serialize(T.create('over-jobs'));
 over.planet.settlements[0].jobs.food = 99;
 const overS = T.deserialize(over);
@@ -190,7 +243,7 @@ let overTotal = 0;
 for (const j of T.JOBS) overTotal += T.settlement(overS, 1).jobs[j.key] || 0;
 assert.ok(overTotal <= T.settlement(overS, 1).pop, 'после загрузки работы не больше населения');
 
-// 20. Сохранение и загрузка
+// 23. Сохранение и загрузка
 const raw = JSON.parse(JSON.stringify(T.serialize(s)));
 const s2 = T.deserialize(raw);
 assert.ok(s2, 'состояние загрузилось');
@@ -198,13 +251,14 @@ assert.equal(T.settlements(s2).length, 2, 'поселения после заг�
 assert.equal(T.settlement(s2, 1).pop, own(s).pop, 'население после загрузки');
 assert.equal(T.knows(s2, 0, 'copperSmelt'), true, 'технологии игрока после загрузки');
 assert.equal(T.knowledgeOf(s2, 0).explore.layer, T.myKnowledge(s).explore.layer, 'разведка после загрузки');
+assert.equal(T.settlement(s2, 1).insulated, own(s).insulated, 'утепление после загрузки');
 assert.ok(Math.abs(s2.t - s.t) < 1e-9, 'время после загрузки');
 assert.equal(s2.chronicle.length, s.chronicle.length, 'хроника после загрузки');
 
-// 21. Старый сейв (v3) не загружается
+// 24. Старый сейв не загружается
 const old = T.serialize(T.create('old'));
-old.v = 3;
+old.v = 4;
 assert.equal(T.deserialize(old), null, 'сейв старой версии сбрасывается');
 
-console.log('OK: племя — планета, поселения, ИИ соседа, знания у каждого свои, ' +
-  'поверхность и вода, самородки и медь, работа, стройка, голод, сохранение');
+console.log('OK: племя — планета, поселения, ИИ без слежки, знания у каждого свои, ' +
+  'дерево идей, поверхность и вода, самородки, медь, утепление, брак, голод, сохранение');

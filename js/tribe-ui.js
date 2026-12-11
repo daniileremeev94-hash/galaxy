@@ -30,6 +30,7 @@
   let bottomSig = '';
   let logSig = '';
   let leftSig = '';
+  let treeSig = '';
 
   function load() {
     try {
@@ -121,8 +122,17 @@
     }
     const sn = T.settlementSnapshot(state, st);
     const own = st.owner === 0;
+    if (!own) {
+      // чужое племя: внутренние дела скрыты, только общие сведения справа
+      box.innerHTML = '<div class="tr-hint">' +
+        '<div class="tr-hint-icon">👁</div>' +
+        '<div>Вы наблюдаете за соседним племенем</div>' +
+        '<div class="small muted">Что оно строит, изучает и как распределяет жителей — не видно.</div>' +
+        '</div>';
+      return;
+    }
     let html = '<div class="tr-card">' +
-      '<h3>' + (own ? 'Ваше поселение' : 'Чужое поселение · ИИ') + '</h3>' +
+      '<h3>Ваше поселение</h3>' +
       '<div class="tr-settle-name">' + st.name + '</div>' +
       '<div class="tr-row"><span>Население</span><b id="selPop">' + sn.pop + '</b></div>' +
       '<div class="tr-row"><span>Дети</span><b id="selKids">' + sn.children + '</b></div>' +
@@ -138,8 +148,15 @@
       const rate = k === 'food' ? sn.foodRate : k === 'water' ? sn.waterRate : null;
       const cap = sn.caps[k];
       const show = v >= 0.05 || rate != null;
+      let tip = '';
+      if (k === 'water') {
+        tip = ' title="Работы: +' + sn.waterFromJobs + '/ч, колодец: +' +
+          sn.waterFromWell + '/ч, жители пьют: −' + sn.waterUse + '/ч"';
+      } else if (k === 'food') {
+        tip = ' title="Собирательство, охота и рыболовство минус еда жителей"';
+      }
       const rateStr = rate != null
-        ? '<span class="tr-rate ' + (rate >= 0 ? 'pos' : 'neg') + '" id="rate-' + k + '">' +
+        ? '<span class="tr-rate ' + (rate >= 0 ? 'pos' : 'neg') + '" id="rate-' + k + '"' + tip + '>' +
           (rate >= 0 ? '+' : '') + rate.toFixed(1) + '/ч</span>'
         : '';
       const capStr = cap != null ? '<span class="tr-cap">/' + cap + '</span>' : '';
@@ -195,11 +212,11 @@
 
     for (const j of T.JOBS) {
       if (j.key === 'explore' || j.key === 'research') continue; // эти — в нижней панели науки
+      if (j.key === 'nuggets' && !T.knows(s, 0, 'nuggets')) continue; // сначала надо догадаться
       if (j.building && !(st.buildings[j.building] > 0)) continue;
       const n = st.jobs[j.key] || 0;
       const cap = T.jobCap(s, st, j.key);
-      const locked = (j.key === 'hunt' && !T.knows(s, 0, 'bowSpear')) ||
-        (j.key === 'nuggets' && !T.knowledgeOf(s, 0).found.copper);
+      const locked = j.key === 'hunt' && !T.knows(s, 0, 'bowSpear');
       const info = jobInfo(s, st, j.key);
       html += '<div class="tr-job' + (locked ? ' locked' : '') + '" title="' + esc(info) + '">' +
         '<span class="tr-job-name">' + j.icon + ' ' + j.name + (locked ? ' 🔒' : '') + '</span>' +
@@ -277,70 +294,43 @@
           (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>+</button>' +
           '</div>';
       }
+      if ((st.buildings.dwelling || 0) > 0) {
+        const chk = T.canInsulate(s, st.id);
+        const cost = Object.keys(T.INSULATE_COST).map(k => T.RES[k].icon + ' ' + T.INSULATE_COST[k]).join(' ');
+        const locked = !T.knows(s, 0, 'warmHouses');
+        html += '<div class="tr-insulate">' +
+          '<div class="tr-build-main">' +
+          '<div class="tr-build-name">🔥 Утеплить жилище</div>' +
+          '<div class="small muted">' + cost + ' · тёплые дома не появляются сами</div>' +
+          (locked ? '<div class="tr-lock">Сначала изучите «Утепление жилищ»</div>'
+            : (chk.ok ? '' : '<div class="tr-lock">' + esc(chk.why) + '</div>')) +
+          '</div>' +
+          '<span class="tr-count">' + (st.insulated || 0) + ' / ' + (st.buildings.dwelling || 0) + '</span>' +
+          '<button class="tr-btn" data-insulate="1"' + (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>+</button>' +
+          '</div>';
+      }
     }
     html += '</div>';
     return html;
   }
 
   function renderObserve(st) {
-    let html = '<div class="tr-card"><h3>' + st.name + ' · ИИ</h3>' +
+    const sn = T.settlementSnapshot(state, st);
+    return '<div class="tr-card"><h3>' + st.name + '</h3>' +
+      '<div class="small muted">Живёт своей жизнью. Что делает племя — не видно: только общие сведения.</div>' +
       '<div class="tr-row"><span>Население</span><b id="obsPop">' + st.pop + '</b></div>' +
       '<div class="tr-row"><span>Жильё</span><b id="obsHouse">' + T.housingOf(st) + '</b></div>' +
-      '<div class="tr-row"><span>Счастье</span><b>' + Math.round(st.happiness) + '</b></div>' +
+      '<div class="tr-row"><span>Счастье</span><b>' + sn.happiness + '</b></div>' +
       '</div>';
-
-    html += '<div class="tr-card"><h3>Чем заняты</h3><div class="tr-chips">' + jobChips(st) + '</div>';
-    if (st.build) {
-      html += '<div class="tr-row" style="margin-top:8px"><span>' + T.BUILDINGS[st.build.key].icon + ' ' +
-        T.BUILDINGS[st.build.key].name + '</span><b>' + Math.round(st.build.progress * 100) + '%</b></div>' +
-        '<div class="tr-bar"><i style="width:' + (st.build.progress * 100) + '%"></i></div>';
-    }
-    html += '<h3 style="margin-top:10px">Постройки</h3><div class="tr-chips">' + buildingChips(st) + '</div>';
-    html += '</div>';
-
-    const ka = T.knowledgeOf(state, st.owner);
-    const knRes = ka.research && T.IDEAS[ka.research.key]
-      ? T.IDEAS[ka.research.key].icon + ' ' + T.IDEAS[ka.research.key].name + ' · ' +
-        Math.round(ka.research.progress / ka.research.need * 100) + '%'
-      : '—';
-    const nl = ka.explore.layer < T.LAYERS.length ? T.LAYERS[ka.explore.layer] : null;
-    const knLayer = nl
-      ? nl.name + ' · ' + Math.round(ka.explore.progress / nl.hours * 100) + '%' +
-        (nl.era > state.era ? ' (позже)' : '')
-      : 'планета изучена';
-    const known = Object.keys(ka.done).map(k => T.IDEAS[k]
-      ? '<span title="' + esc(T.IDEAS[k].name) + '">' + T.IDEAS[k].icon + '</span>'
-      : k);
-    html += '<div class="tr-card"><h3>Знания племени</h3>' +
-      '<div class="tr-row"><span>Изучает</span><b id="obsRes">' + knRes + '</b></div>' +
-      '<div class="tr-row"><span>Разведка</span><b id="obsLayer">' + knLayer + '</b></div>' +
-      '<div class="small muted" id="obsKnown">' +
-      (known.length ? 'Знает: ' + known.join(' ') : 'Пока ничего не изучено.') + '</div></div>';
-    return html;
-  }
-
-  function jobChips(st) {
-    let out = '';
-    for (const j of T.JOBS) {
-      const n = st.jobs[j.key] || 0;
-      if (n > 0) out += '<span class="tr-chip">' + j.icon + ' ' + n + '</span>';
-    }
-    return out || '<span class="small muted">никто не назначен</span>';
-  }
-
-  function buildingChips(st) {
-    let out = '';
-    for (const key in st.buildings) {
-      const n = st.buildings[key] || 0;
-      if (n > 0) out += '<span class="tr-chip">' + T.BUILDINGS[key].icon + ' ' + n + '</span>';
-    }
-    return out || '<span class="small muted">построек нет</span>';
   }
 
   function jobInfo(s, st, key) {
     switch (key) {
       case 'food': return '🍖 до 3/ч с человека (зимой меньше)';
-      case 'water': return '💧 до 4/ч с человека' + ((st.buildings.well || 0) > 0 ? ' + колодец' : '');
+      case 'water': {
+        const well = (st.buildings.well || 0) > 0 ? ' · колодец даёт +4/ч сам' : '';
+        return '💧 до 4/ч с человека' + well;
+      }
       case 'wood': return '🌲 до 2/ч с человека';
       case 'stone': return '⛰ до 1.5/ч с человека';
       case 'hunt':
@@ -366,6 +356,110 @@
     const total = T.buildHours(st.build.key, st.build.workers);
     const left = (1 - st.build.progress) * total;
     return 'Осталось ~' + left.toFixed(1) + ' ч';
+  }
+
+  // ---------- древо знаний ----------
+  function treeOpen() {
+    const box = $('trTree');
+    if (!box) return;
+    box.classList.remove('hidden');
+    renderTree();
+  }
+
+  function treeClose() {
+    const box = $('trTree');
+    if (box) box.classList.add('hidden');
+  }
+
+  function renderTree() {
+    const body = $('trTreeBody');
+    if (!body || !state) return;
+    const s = state;
+    const kn = T.myKnowledge(s);
+    const era = T.snapshot(s).eraName;
+    setText('trTreeEra', era);
+
+    const byTier = {};
+    for (const key of Object.keys(T.IDEAS)) {
+      const idea = T.IDEAS[key];
+      if ((idea.era || 0) > s.era) continue;
+      const t = idea.tier || 0;
+      (byTier[t] = byTier[t] || []).push(key);
+    }
+    const tiers = Object.keys(byTier).map(Number).sort((a, b) => a - b);
+    let html = '';
+    for (const t of tiers) {
+      html += '<div class="rt-col" data-tier="' + t + '">' +
+        '<div class="rt-col-head">' + (t === 0 ? 'Основы' : t === 1 ? 'Развитие' : 'Мастерство') + '</div>';
+      for (const key of byTier[t]) {
+        const idea = T.IDEAS[key];
+        const st = T.ideaState(s, key, 0);
+        const cost = Object.keys(idea.cost).map(k => T.RES[k].icon + Math.ceil(idea.cost[k])).join(' ');
+        const cls = 'rt-node type-' + (idea.type || 'tech') + ' state-' + st.state;
+        html += '<button class="' + cls + '" data-idea="' + key + '" title="' + esc(idea.desc + ' · ' + idea.reason) + '">' +
+          '<span class="rt-ico">' + idea.icon + '</span>' +
+          '<span class="rt-text"><b>' + idea.name + '</b>' +
+          '<span class="rt-meta">' + cost + ' · ' + idea.hours + ' ч</span></span>' +
+          '<span class="rt-state">' +
+          (st.state === 'done' ? '✓' : st.state === 'busy' ? '…' : st.state === 'locked' ? '🔒' : '') +
+          '</span></button>';
+        if (st.state === 'busy') {
+          const pct = Math.round(kn.research.progress / kn.research.need * 100);
+          html += '<div class="rt-progress"><i style="width:' + pct + '%"></i></div>';
+        }
+        if (st.state === 'locked' && st.why) {
+          html += '<div class="rt-why">' + esc(st.why) + '</div>';
+        }
+      }
+      html += '</div>';
+    }
+    body.innerHTML = html;
+
+    const avail = T.availableIdeas(s, 0);
+    if (kn.research) {
+      const idea = T.IDEAS[kn.research.key];
+      setText('trTreeFoot', 'Идёт исследование: ' + idea.name + ' · ' +
+        Math.round(kn.research.progress / kn.research.need * 100) + '%' +
+        (T.snapshot(s).researchers > 0 ? '' : ' · назначьте исследователей'));
+    } else {
+      setText('trTreeFoot', avail.length
+        ? 'Можно начать: ' + avail.length + '. Нажмите карточку, чтобы исследовать.'
+        : 'Новых идей пока нет.');
+    }
+
+    drawTreeLinks();
+    setTimeout(drawTreeLinks, 0);
+  }
+
+  function drawTreeLinks() {
+    const body = $('trTreeBody');
+    const svg = $('trTreeLinks');
+    const canvas = $('trTreeCanvas');
+    if (!body || !svg || !canvas || body.closest('.hidden')) return;
+    const base = canvas.getBoundingClientRect();
+    const w = canvas.scrollWidth;
+    const h = canvas.scrollHeight;
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    let paths = '';
+    for (const key of Object.keys(T.IDEAS)) {
+      const idea = T.IDEAS[key];
+      if (!idea.needs || !T.IDEAS[idea.needs]) continue;
+      const from = body.querySelector('[data-idea="' + idea.needs + '"]');
+      const to = body.querySelector('[data-idea="' + key + '"]');
+      if (!from || !to) continue;
+      const a = from.getBoundingClientRect();
+      const b = to.getBoundingClientRect();
+      const x1 = a.right - base.left;
+      const y1 = a.top + a.height / 2 - base.top;
+      const x2 = b.left - base.left;
+      const y2 = b.top + b.height / 2 - base.top;
+      const mid = Math.max(14, Math.abs(x2 - x1) * 0.45);
+      paths += '<path d="M' + x1 + ' ' + y1 + ' C' + (x1 + mid) + ' ' + y1 + ' ' +
+        (x2 - mid) + ' ' + y2 + ' ' + x2 + ' ' + y2 + '"/>';
+    }
+    svg.innerHTML = paths;
   }
 
   // ---------- нижняя панель: исследования и хроника ----------
@@ -410,42 +504,22 @@
     if (kn.research) {
       const idea = T.IDEAS[kn.research.key];
       const st = researchStatus(s);
-      html += '<div class="tr-row"><span>' + idea.icon + ' ' + idea.name + '</span>' +
+      html += '<div class="tr-row" style="margin-top:8px"><span>' + idea.icon + ' ' + idea.name + '</span>' +
         '<b id="resPct">' + Math.round(kn.research.progress / kn.research.need * 100) + '%</b></div>' +
         '<div class="tr-bar"><i id="resBar" style="width:' + (kn.research.progress / kn.research.need * 100) + '%"></i></div>' +
         '<div class="small muted" style="margin-top:6px">Исследователи: <b id="researchersN">' +
         sn.researchers + '</b> · <span id="resStatus" class="tr-status ' + st.cls + '">' +
         st.text + '</span></div>';
     } else {
-      const list = Object.keys(T.IDEAS).filter(k => (T.IDEAS[k].era || 0) <= s.era && !kn.done[k]);
-      const openKeys = [], locked = [];
-      for (const key of list) {
-        const lock = T.ideaLocked(s, key, 0);
-        if (lock) locked.push({ key: key, lock: lock });
-        else openKeys.push(key);
-      }
-      if (!openKeys.length) html += '<div class="small muted">Все доступные идеи изучены.</div>';
-      html += '<div class="tr-ideas">';
-      for (const key of openKeys) {
-        const idea = T.IDEAS[key];
-        const chk = T.canResearch(s, key, 0);
-        const cost = Object.keys(idea.cost).map(k => T.RES[k].icon + ' ' + Math.ceil(idea.cost[k])).join(' ');
-        html += '<div class="tr-idea">' +
-          '<div class="tr-idea-top"><b>' + idea.icon + ' ' + idea.name + '</b></div>' +
-          '<div class="small muted">' + idea.desc + '</div>' +
-          '<div class="tr-idea-reason">Почему: ' + idea.reason + '</div>' +
-          '<div class="tr-idea-foot"><span class="small muted">' + cost + ' · ' + idea.hours + ' ч</span>' +
-          '<button class="tr-btn' + (chk.ok ? ' primary' : '') + '" data-research="' + key + '"' +
-          (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>Исследовать</button></div>' +
-          '</div>';
-      }
-      html += '</div>';
-      if (locked.length) {
-        html += '<div class="tr-locked">' + locked.map(it =>
-          '<div class="tr-locked-row"><span>' + T.IDEAS[it.key].icon + ' ' + T.IDEAS[it.key].name +
-          '</span><span>🔒 ' + esc(it.lock) + '</span></div>').join('') + '</div>';
-      }
+      html += '<div class="tr-row" style="margin-top:8px"><span class="muted">Исследование не выбрано — откройте древо знаний</span></div>';
     }
+
+    const avail = T.availableIdeas(s, 0);
+    html += '<div class="tr-tree-cta">' +
+      '<button class="tr-btn primary tr-tree-open" id="trOpenTree">🌳 Древо знаний</button>' +
+      '<span class="small muted" id="treeAvail">' +
+      (kn.research ? 'идёт работа' : (avail.length ? 'доступно идей: ' + avail.length : 'новых идей нет')) +
+      '</span></div>';
 
     html += '</div>';
 
@@ -594,9 +668,7 @@
 
     // знания выбранного племени (значения вписывает renderObserve)
     if (st && st.owner !== 0) {
-      const ka = T.knowledgeOf(s, st.owner);
-      const known = Object.keys(ka.done).map(k => T.IDEAS[k] ? T.IDEAS[k].icon : k);
-      setText('obsKnown', known.length ? 'Знает: ' + known.join(' ') : 'Пока ничего не изучено.');
+      // у соседа знаний не показываем
     }
 
     // исследования игрока
@@ -620,14 +692,10 @@
     const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
       st ? JSON.stringify(st.buildings) : '-', st && st.owner === 0 ? st.masterMode : '-',
       Object.keys(st ? T.knowledgeOf(s, st.owner).done : kn.done).sort().join(','), st ? st.pop : '-',
-      st && st.smelt.mastery >= 1 ? 1 : 0];
+      st && st.smelt.mastery >= 1 ? 1 : 0, st ? (st.insulated || 0) : '-'];
     if (st && st.owner !== 0) {
-      const ka = T.knowledgeOf(s, st.owner);
-      const nl = ka.explore.layer < T.LAYERS.length ? T.LAYERS[ka.explore.layer] : null;
-      rSig.push(Object.values(st.jobs).join(','), st.build ? Math.round(st.build.progress * 20) : '-',
-        ka.research ? ka.research.key + Math.round(ka.research.progress * 10) : '-',
-        Object.keys(ka.done).sort().join(','),
-        nl ? nl.key + Math.round(ka.explore.progress / nl.hours * 20) : 'all');
+      // у соседа видно только население, жильё и счастье
+      rSig.push(st.pop, T.housingOf(st), Math.round(st.happiness / 5));
     } else if (st && rightTab === 'build' && !st.build) {
       rSig.push(Object.keys(T.BUILDINGS).map(k => T.canBuild(s, st.id, k).ok ? 1 : 0).join(''));
     }
@@ -638,6 +706,15 @@
       kn.explore.layer, kn.found.copper ? 1 : 0, hideSum(s),
       Object.keys(T.IDEAS).filter(k => T.ideaLocked(s, k, 0)).join(',')].join('|');
     if (bSig !== bottomSig) { bottomSig = bSig; renderBottom(); }
+
+    // древо знаний: перерисовываем при изменениях, пока оно открыто
+    const treeEl = $('trTree');
+    if (treeEl && !treeEl.classList.contains('hidden')) {
+      const tSig = [kn.research ? kn.research.key + ':' + Math.floor(kn.research.progress * 20) : '-',
+        Object.keys(kn.done).sort().join(','), kn.found.copper ? 1 : 0,
+        kn.found.water ? 1 : 0, s.era, s.day].join('|');
+      if (tSig !== treeSig) { treeSig = tSig; renderTree(); }
+    }
 
     const logKey = s.chronicle.length + ':' + (s.chronicle[s.chronicle.length - 1] || {}).text;
     if (logKey !== logSig) {
@@ -678,6 +755,25 @@
       if (!t) return;
       if (t.id === 'trClose') { close(); return; }
       if (t.id === 'trReset') { if (window.confirm('Начать планету заново?')) reset(); return; }
+      if (t.id === 'trOpenTree') { treeOpen(); return; }
+      if (t.id === 'trTreeClose') { treeClose(); return; }
+
+      const ik = t.getAttribute('data-idea');
+      if (ik) {
+        const st0 = T.ideaState(state, ik, 0);
+        if (st0.state === 'done' || st0.state === 'busy') return;
+        const r = T.startResearch(state, ik, 0);
+        if (!r.ok) { toast(r.why); return; }
+        const tree = $('trTree');
+        if (tree) renderTree();
+        bottomSig = '';
+        renderBottom();
+        updateLive();
+        if (T.snapshot(state).researchers <= 0) {
+          toast('Идея принята. Назначьте исследователей внизу слева.');
+        }
+        return;
+      }
 
       const sid = t.getAttribute('data-settle');
       if (sid) {
@@ -710,6 +806,12 @@
           rightTab = 'build';
           rightSig = ''; renderRight(); renderLeft(); updateLive();
         }
+        return;
+      }
+      if (t.getAttribute('data-insulate')) {
+        const r = T.insulate(state, st.id);
+        if (!r.ok) toast(r.why);
+        else { rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
         return;
       }
       const rk = t.getAttribute('data-research');
@@ -768,6 +870,7 @@
   function close() {
     opened = false;
     save();
+    treeClose();
     $('tribe').classList.add('hidden');
   }
 
@@ -778,6 +881,10 @@
     if (btn) btn.onclick = open;
     window.addEventListener('pagehide', save);
     document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+    window.addEventListener('resize', () => { if ($('trTree') && !$('trTree').classList.contains('hidden')) drawTreeLinks(); });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && $('trTree') && !$('trTree').classList.contains('hidden')) treeClose();
+    });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

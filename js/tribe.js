@@ -11,7 +11,7 @@
   'use strict';
 
   const CFG = {
-    VERSION: 4,
+    VERSION: 5,
     DAY_HOURS: 24,
     SEASON_HOURS: 24,
     MAX_POP: 120,
@@ -83,51 +83,71 @@
     smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' }
   };
 
+  // type: tech — знание, work — открывает работу, build — открывает постройку,
+  // upgrade — улучшение. needs: ключ идеи или 'water' / 'copper'.
   const IDEAS = {
     stoneTools: {
       key: 'stoneTools', name: 'Каменные инструменты', icon: '🪓', era: 0,
+      tier: 0, type: 'work',
       cost: { wood: 10, stone: 10 }, hours: 4,
-      desc: 'Инструменты ускоряют добычу. Каменные иногда ломаются.',
+      desc: 'Мастер делает инструменты: добыча быстрее, но камень иногда ломается.',
       reason: 'Без инструментов добыча медленная'
-    },
-    tanning: {
-      key: 'tanning', name: 'Дубление кожи', icon: '🧵', era: 0,
-      cost: { hide: 8, wood: 5 }, hours: 4,
-      desc: 'Больше одежды из кожи. Одежда нужна жителям.',
-      reason: 'С охоты пошла кожа'
     },
     bowSpear: {
       key: 'bowSpear', name: 'Лук и копьё', icon: '🏹', era: 0,
+      tier: 0, type: 'work',
       cost: { wood: 12, stone: 4 }, hours: 5,
       desc: 'Позволяет вооружать охотников.',
       reason: 'Охота без оружия невозможна'
     },
+    tanning: {
+      key: 'tanning', name: 'Дубление кожи', icon: '🧵', era: 0,
+      tier: 1, type: 'work',
+      cost: { hide: 8, wood: 5 }, hours: 4,
+      desc: 'Кожевник даёт больше одежды из той же кожи.',
+      reason: 'С охоты пошла кожа'
+    },
+    fishing: {
+      key: 'fishing', name: 'Рыболовство', icon: '🐟', era: 0,
+      tier: 1, type: 'work', needs: 'water',
+      cost: { wood: 10, stone: 5 }, hours: 4,
+      desc: 'Работающие на воде ловят рыбу: +1.2 еды в час с человека.',
+      reason: 'Река рядом, а рыбу никто не ловит'
+    },
+    cleanWater: {
+      key: 'cleanWater', name: 'Кипячение воды', icon: '🫖', era: 0,
+      tier: 1, type: 'upgrade', needs: 'water',
+      cost: { wood: 8, stone: 8 }, hours: 4,
+      desc: 'Кипячёная вода не несёт заразы: жители меньше болеют и бодрее работают.',
+      reason: 'Речная вода грязная, жители хворают'
+    },
+    nuggets: {
+      key: 'nuggets', name: 'Сбор самородков', icon: '🪙', era: 0,
+      tier: 1, type: 'work', needs: 'copper',
+      cost: { wood: 6 }, hours: 3,
+      desc: 'Заметили: в речном песке блестят крупинки меди. Их можно собирать.',
+      reason: 'Разведка нашла самородки, но жители проходят мимо'
+    },
+    netting: {
+      key: 'netting', name: 'Плетёные сети', icon: '🕸', era: 0,
+      tier: 2, type: 'upgrade', needs: 'fishing',
+      cost: { wood: 8, stone: 4 }, hours: 4,
+      desc: 'Сети ловят вдвое больше рыбы, чем руки и копья.',
+      reason: 'Рыба есть, но ловится мало'
+    },
     warmHouses: {
-      key: 'warmHouses', name: 'Тёплые жилища', icon: '🔥', era: 0,
-      cost: { wood: 18, stone: 10 }, hours: 5,
-      desc: 'Зимой жители меньше страдают.',
+      key: 'warmHouses', name: 'Утепление жилищ', icon: '🔥', era: 0,
+      tier: 2, type: 'upgrade', needs: 'tanning',
+      cost: { hide: 6, wood: 10 }, hours: 4,
+      desc: 'Открывает утепление каждого жилища: дерево и кожа в стены. Тёплыми дома становятся не сами.',
       reason: 'Скоро зима, жилища холодные'
     },
     copperSmelt: {
       key: 'copperSmelt', name: 'Плавка меди', icon: '🟠', era: 0,
+      tier: 2, type: 'build', needs: 'nuggets',
       cost: { wood: 25, stone: 20 }, hours: 8,
       desc: 'Открывает плавильню: медь, посуда, путь к сплавам.',
-      reason: 'На поверхности собраны самородки меди',
-      needs: 'copper'
-    },
-    fishing: {
-      key: 'fishing', name: 'Рыболовство', icon: '🐟', era: 0,
-      cost: { wood: 10, stone: 5 }, hours: 4,
-      desc: 'Работающие на воде ловят рыбу: +1.2 еды в час с человека.',
-      reason: 'Река рядом, а рыбу никто не ловит',
-      stage: 'water'
-    },
-    cleanWater: {
-      key: 'cleanWater', name: 'Чистая вода', icon: '🧼', era: 0,
-      cost: { wood: 8, stone: 8 }, hours: 5,
-      desc: 'Вода расходуется на 20% меньше, жители довольны.',
-      reason: 'В реке вода грязная, жители болеют',
-      stage: 'water'
+      reason: 'Самородки собраны, пора плавить'
     }
   };
 
@@ -169,6 +189,12 @@
   function log(s, text, type) {
     s.chronicle.push({ t: s.t, day: s.day, text: text, type: type || 'info' });
     if (s.chronicle.length > 90) s.chronicle.shift();
+  }
+
+  // События чужого племени игрок не видит: летопись только о своих.
+  function logOwner(s, st, text, type) {
+    if (st && st.owner !== 0) return;
+    log(s, text, type);
   }
 
   // ---------- знания племени: у каждого своё ----------
@@ -221,6 +247,7 @@
       jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smelter: 0 }, opts.jobs || {}),
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
+      insulated: 0,
       smelt: { mastery: 0 },
       masterMode: 'weapons',
       growth: 0,
@@ -303,7 +330,7 @@
     if (def.building && !(st.buildings[def.building] > 0)) return 0;
     const kn = knowledgeOf(s, st.owner);
     if (def.armed && !kn.done.bowSpear) return 0;
-    if (key === 'nuggets' && !(kn.deposits && kn.deposits.copper > 0)) return 0;
+    if (key === 'nuggets' && !kn.done.nuggets) return 0;
     const current = st.jobs[key] || 0;
     const others = Math.max(0, assignedWorkers(st) - current);
     const buildUse = st.build ? (st.build.workers || 0) : 0;
@@ -349,6 +376,9 @@
     const def = BUILDINGS[key];
     if (!def) return { ok: false, why: 'Неизвестная постройка' };
     if ((st.buildings[key] || 0) >= def.max) return { ok: false, why: 'Достигнут предел' };
+    if (key === 'dwelling' && housingOf(st) >= CFG.MAX_POP) {
+      return { ok: false, why: 'Планета не прокормит больше' };
+    }
     if (def.tech && !knows(s, st.owner, def.tech)) return { ok: false, why: 'Нужна технология' };
     if (st.build) return { ok: false, why: 'Сначала достройте текущее' };
     for (const k in def.cost) {
@@ -366,12 +396,40 @@
     const def = chk.def;
     for (const k in def.cost) st.res[k] -= def.cost[k];
     st.build = { key: key, progress: 0, workers: 0 };
-    log(s, st.name + ': начата стройка — ' + def.name, 'build');
+    logOwner(s, st, st.name + ': начата стройка — ' + def.name, 'build');
     return { ok: true, def: def };
   }
 
   function freeWorkers(st) {
     return Math.max(0, st.pop - assignedWorkers(st));
+  }
+
+  // ---------- утепление жилищ (не волшебство: тратим дерево и кожу) ----------
+  const INSULATE_COST = { wood: 4, hide: 2 };
+
+  function canInsulate(s, sid) {
+    const st = settlement(s, sid);
+    if (!st) return { ok: false, why: 'Нет поселения' };
+    if (!knows(s, st.owner, 'warmHouses')) return { ok: false, why: 'Сначала изучите утепление' };
+    const homes = st.buildings.dwelling || 0;
+    if (homes <= 0) return { ok: false, why: 'Сначала постройте жилище' };
+    if ((st.insulated || 0) >= homes) return { ok: false, why: 'Все жилища утеплены' };
+    for (const k in INSULATE_COST) {
+      if ((st.res[k] || 0) + 1e-9 < INSULATE_COST[k]) {
+        return { ok: false, why: 'Не хватает: ' + RES[k].name + ' ' + INSULATE_COST[k] };
+      }
+    }
+    return { ok: true };
+  }
+
+  function insulate(s, sid) {
+    const chk = canInsulate(s, sid);
+    if (!chk.ok) return chk;
+    const st = settlement(s, sid);
+    for (const k in INSULATE_COST) st.res[k] -= INSULATE_COST[k];
+    st.insulated = (st.insulated || 0) + 1;
+    logOwner(s, st, st.name + ': утеплено жилище (' + st.insulated + ' из ' + (st.buildings.dwelling || 0) + ').', 'build');
+    return { ok: true };
   }
 
   function setBuildWorkers(s, sid, n) {
@@ -400,7 +458,10 @@
     if (!idea) return 'Неизвестная идея';
     const kn = knowledgeOf(s, owner);
     if (idea.needs === 'copper' && !kn.found.copper) return 'Сначала найдите самородки меди';
-    if (idea.stage === 'water' && !layerExplored(kn, WATER_LAYER)) return 'Сначала разведайте воду';
+    if (idea.needs === 'water' && !layerExplored(kn, WATER_LAYER)) return 'Сначала разведайте воду';
+    if (idea.needs && IDEAS[idea.needs] && !kn.done[idea.needs]) {
+      return 'Сначала изучите «' + IDEAS[idea.needs].name + '»';
+    }
     if (key === 'tanning' && totalHide(s, owner) <= 0) return 'Добудьте кожу на охоте';
     return '';
   }
@@ -413,6 +474,31 @@
     if (kn.done[key] || (kn.research && kn.research.key === key)) return false;
     if ((idea.era || 0) > s.era) return false;
     return !ideaLocked(s, key, owner);
+  }
+
+  // идеи, открытые по пререквизитам (ресурсы не учитываем)
+  function availableIdeas(s, owner) {
+    owner = owner == null ? 0 : owner;
+    const kn = knowledgeOf(s, owner);
+    return Object.keys(IDEAS).filter(k =>
+      (IDEAS[k].era || 0) <= s.era && !kn.done[k] && !ideaLocked(s, k, owner));
+  }
+
+  // состояние карточки в древе: done / busy / open / locked
+  function ideaState(s, key, owner) {
+    owner = owner == null ? 0 : owner;
+    const kn = knowledgeOf(s, owner);
+    const idea = IDEAS[key];
+    if (!idea) return { state: 'locked', why: 'Неизвестная идея' };
+    if (kn.done[key]) return { state: 'done', why: '' };
+    if (kn.research && kn.research.key === key) return { state: 'busy', why: '' };
+    if ((idea.era || 0) > s.era) return { state: 'locked', why: 'Следующая эпоха' };
+    const lock = ideaLocked(s, key, owner);
+    if (lock) return { state: 'locked', why: lock };
+    if (kn.research) return { state: 'locked', why: 'Идёт другое исследование' };
+    const chk = canResearch(s, key, owner);
+    if (!chk.ok) return { state: 'open', why: chk.why };
+    return { state: 'open', why: '' };
   }
 
   function canResearch(s, key, owner) {
@@ -444,7 +530,7 @@
     const kn = knowledgeOf(s, owner);
     for (const k in chk.upfront) cap.res[k] -= chk.upfront[k];
     kn.research = { key: key, progress: 0, need: chk.idea.hours };
-    log(s, cap.name + ': начато исследование — ' + chk.idea.name, 'research');
+    logOwner(s, cap, cap.name + ': начато исследование — ' + chk.idea.name, 'research');
     return { ok: true, idea: chk.idea };
   }
 
@@ -529,7 +615,7 @@
       if (st.res.hide > 2 && (st.buildings.tanner || 0) > 0) take('tanner', 1);
 
       // медь: самородки с поверхности и плавка
-      if (free >= 2 && (st.res.ore || 0) < 20 && kn.deposits && kn.deposits.copper > 0) take('nuggets', 1);
+      if (free >= 2 && kn.done.nuggets && (st.res.ore || 0) < 20 && kn.deposits && kn.deposits.copper > 0) take('nuggets', 1);
       if (free >= 2 && (st.buildings.smelter || 0) > 0 && (st.res.ore || 0) > 4 && st.res.wood > 8) take('smelter', 1);
 
       // знания: своё исследование и своя разведка
@@ -576,7 +662,8 @@
 
   function tickSettlement(s, st, dt, season) {
     const winter = season.key === 'winter';
-    const eff = effOf(st);
+    const known = key => knows(s, st.owner, key);
+    const eff = effOf(st) * (known('cleanWater') ? 1.05 : 1);
     const workers = Math.max(1, st.pop);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / workers);
     const J = st.jobs;
@@ -585,7 +672,7 @@
     st.res.water += (J.water || 0) * 4 * eff * dt;
     st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * dt;
     st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * dt;
-    if (knows(s, st.owner, 'fishing')) st.res.food += (J.water || 0) * 1.2 * eff * dt;
+    if (known('fishing')) st.res.food += (J.water || 0) * 1.2 * eff * (known('netting') ? 2 : 1) * dt;
     if ((st.buildings.well || 0) > 0) st.res.water += 4 * dt;
 
     if ((J.hunt || 0) > 0) {
@@ -640,9 +727,17 @@
         if (st.smelt.mastery < 1) {
           st.smelt.mastery = Math.min(1, st.smelt.mastery + CFG.MASTERY_PER_HOUR * n * dt);
           st.res.scrap += 0.1 * dt;
-          if (st.smelt.mastery >= 1) log(s, st.name + ': плавильня освоена, мастер научился плавить медь.', 'smith');
+          if (st.smelt.mastery >= 1) logOwner(s, st, st.name + ': плавильня освоена, мастер научился плавить медь.', 'smith');
         } else {
-          st.res.copper += 0.4 * n * dt;
+          // часть переплавленного идёт в медь, часть — в брак
+          st.res.copper += 0.36 * n * dt;
+          st.res.scrap += 0.04 * dt;
+          // брак не выбрасывают: его переплавляют, меди выходит меньше
+          if (st.res.scrap > 0) {
+            const back = Math.min(st.res.scrap, n * 0.4 * dt);
+            st.res.scrap -= back;
+            st.res.copper += back * 0.3;
+          }
         }
       }
     }
@@ -650,7 +745,7 @@
     // потребление
     const eaters = totalPop(st);
     st.res.food -= eaters * CFG.FOOD_PER_POP * dt;
-    st.res.water -= eaters * CFG.WATER_PER_POP * (knows(s, st.owner, 'cleanWater') ? 0.8 : 1) * dt;
+    st.res.water -= eaters * CFG.WATER_PER_POP * dt;
 
     let hungry = false;
     if (st.res.food < 0) { st.res.food = 0; hungry = true; }
@@ -661,7 +756,7 @@
     if (hungry && st.hungry > CFG.STARVE_GRACE && rand(s) < CFG.STARVE_RATE * dt) {
       if (st.pop > 1) {
         st.pop -= 1;
-        log(s, st.name + ': житель погиб от голода.', 'death');
+        logOwner(s, st, st.name + ': житель погиб от голода.', 'death');
       }
     }
 
@@ -670,7 +765,7 @@
       const used = Math.min(st.res.tools, (J.wood || 0) + (J.stone || 0) + (J.food || 0) + (J.hunt || 0));
       if (rand(s) < used * 0.004 * dt) {
         st.res.tools = Math.max(0, st.res.tools - 1);
-        log(s, st.name + ': каменный инструмент сломался.', 'wear');
+        logOwner(s, st, st.name + ': каменный инструмент сломался.', 'wear');
       }
     }
 
@@ -683,7 +778,7 @@
         if (st.build.progress >= 1) {
           st.buildings[st.build.key] = (st.buildings[st.build.key] || 0) + 1;
           if (st.build.key === 'dwelling') st.housing = housingOf(st);
-          log(s, st.name + ': построено — ' + def.name, 'build');
+          logOwner(s, st, st.name + ': построено — ' + def.name, 'build');
           st.build = null;
         }
       }
@@ -694,21 +789,21 @@
       st.children = st.children.filter(born => {
         if (s.t - born >= CFG.MATURE_HOURS) {
           st.pop += 1;
-          log(s, st.name + ': ребёнок вырос и стал работником.', 'pop');
+          logOwner(s, st, st.name + ': ребёнок вырос и стал работником.', 'pop');
           return false;
         }
         return true;
       });
     }
 
-    // прирост
+    // прирост; за пределом планеты население не растёт
     const room = housingOf(st) - totalPop(st);
-    if (room > 0 && !hungry && st.happiness >= 45) {
+    if (room > 0 && totalPop(st) < CFG.MAX_POP && !hungry && st.happiness >= 45) {
       st.growth += dt * 0.005 * Math.max(1, st.pop);
       if (st.growth >= 1) {
         st.growth = 0;
         st.children.push(s.t);
-        log(s, st.name + ': родился ребёнок.', 'pop');
+        logOwner(s, st, st.name + ': родился ребёнок.', 'pop');
       }
     }
 
@@ -719,9 +814,12 @@
     if (totalPop(st) > housingOf(st)) target -= 15;
     else if (totalPop(st) >= housingOf(st)) target -= 5;
     if ((st.res.clothes || 0) < totalPop(st) * 0.5) target -= 8;
-    if (winter && !knows(s, st.owner, 'warmHouses')) target -= 10;
-    if (knows(s, st.owner, 'warmHouses')) target += 5;
-    if (knows(s, st.owner, 'cleanWater')) target += 5;
+    // холодно зимой, но утеплённые дома греют — за каждое утеплённое жилище
+    if (winter) {
+      const warm = Math.min(1, (st.insulated || 0) / Math.max(1, st.buildings.dwelling || 0));
+      target -= 10 * (1 - warm);
+    }
+    if (known('cleanWater')) target += 4;
     if ((st.buildings.warehouse || 0) > 0) target += Math.min(10, st.buildings.warehouse * 3);
     target = clamp(target, 0, 100);
     st.happiness += (target - st.happiness) * Math.min(1, dt * 0.5);
@@ -759,7 +857,7 @@
       if (kn.research.progress >= kn.research.need) {
         kn.done[kn.research.key] = true;
         kn.research = null;
-        log(s, cap.name + ': изучено — ' + idea.name + '.', 'research');
+        logOwner(s, cap, cap.name + ': изучено — ' + idea.name + '.', 'research');
       }
     }
   }
@@ -787,7 +885,7 @@
         }
       }
       if (layer.water) kn.found.water = true;
-      log(s, cap.name + ': разведка — ' + layer.name + '. ' + layer.note + '.', 'explore');
+      logOwner(s, cap, cap.name + ': разведка — ' + layer.name + '. ' + layer.note + '.', 'explore');
     }
   }
 
@@ -849,10 +947,12 @@
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / Math.max(1, st.pop));
     const foodRate = (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus
       + Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * 1.5 * eff
-      + (kn.done.fishing ? (J.water || 0) * 1.2 * eff : 0)
+      + (kn.done.fishing ? (J.water || 0) * 1.2 * eff * (kn.done.netting ? 2 : 1) : 0)
       - totalPop(st) * CFG.FOOD_PER_POP;
-    const waterRate = (J.water || 0) * 4 * eff + ((st.buildings.well || 0) > 0 ? 4 : 0)
-      - totalPop(st) * CFG.WATER_PER_POP * (kn.done.cleanWater ? 0.8 : 1);
+    const waterFromJobs = (J.water || 0) * 4 * eff;
+    const waterFromWell = (st.buildings.well || 0) > 0 ? 4 : 0;
+    const waterUse = totalPop(st) * CFG.WATER_PER_POP;
+    const waterRate = waterFromJobs + waterFromWell - waterUse;
     const nextLayer = kn.explore.layer < LAYERS.length ? LAYERS[kn.explore.layer] : null;
     return {
       id: st.id,
@@ -867,6 +967,11 @@
       eff: Math.round(eff * 100),
       foodRate: r1(foodRate),
       waterRate: r1(waterRate),
+      waterFromWell: r1(waterFromWell),
+      waterFromJobs: r1(waterFromJobs),
+      waterUse: r1(waterUse),
+      insulated: st.insulated || 0,
+      dwellings: st.buildings.dwelling || 0,
       build: st.build,
       mastery: st.smelt.mastery,
       research: kn.research ? {
@@ -944,6 +1049,7 @@
       delete st.buildings.mine;
       st.smelt = st.smelt || { mastery: 0 };
       st.children = st.children || [];
+      st.insulated = Math.min(st.insulated || 0, st.buildings.dwelling || 0);
       st.housing = housingOf(st);
       st.hungry = st.hungry || 0;
       st.aiNext = st.aiNext || 0;
@@ -973,7 +1079,8 @@
     knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,
-    ideaVisible, ideaLocked, canResearch, startResearch,
+    canInsulate, insulate, INSULATE_COST,
+    ideaVisible, ideaLocked, availableIdeas, ideaState, canResearch, startResearch,
     totalPop, housingOf, seasonOf, timeLabel, effOf, resCap, storageCap,
     rand, log
   };
