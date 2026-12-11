@@ -273,6 +273,8 @@
       for (const key in T.BUILDINGS) {
         const def = T.BUILDINGS[key];
         const count = st.buildings[key] || 0;
+        const known = !def.tech || T.knows(s, 0, def.tech);
+        if (!known && count === 0) continue; // о постройке ещё не знаем
         if (count >= def.max) {
           html += '<div class="tr-build-row tr-build-done">' +
             '<div class="tr-build-main"><div class="tr-build-name">' + def.icon + ' ' + def.name + '</div></div>' +
@@ -294,16 +296,14 @@
           (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>+</button>' +
           '</div>';
       }
-      if ((st.buildings.dwelling || 0) > 0) {
+      if ((st.buildings.dwelling || 0) > 0 && T.knows(s, 0, 'warmHouses')) {
         const chk = T.canInsulate(s, st.id);
         const cost = Object.keys(T.INSULATE_COST).map(k => T.RES[k].icon + ' ' + T.INSULATE_COST[k]).join(' ');
-        const locked = !T.knows(s, 0, 'warmHouses');
         html += '<div class="tr-insulate">' +
           '<div class="tr-build-main">' +
           '<div class="tr-build-name">🔥 Утеплить жилище</div>' +
           '<div class="small muted">' + cost + ' · тёплые дома не появляются сами</div>' +
-          (locked ? '<div class="tr-lock">Сначала изучите «Утепление жилищ»</div>'
-            : (chk.ok ? '' : '<div class="tr-lock">' + esc(chk.why) + '</div>')) +
+          (chk.ok ? '' : '<div class="tr-lock">' + esc(chk.why) + '</div>') +
           '</div>' +
           '<span class="tr-count">' + (st.insulated || 0) + ' / ' + (st.buildings.dwelling || 0) + '</span>' +
           '<button class="tr-btn" data-insulate="1"' + (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>+</button>' +
@@ -394,6 +394,13 @@
       for (const key of byTier[t]) {
         const idea = T.IDEAS[key];
         const st = T.ideaState(s, key, 0);
+        const known = T.ideaKnown(s, key, 0) || st.state === 'done';
+        if (!known) {
+          html += '<div class="rt-node state-fog" title="Скрыто туманом: сначала развейте предыдущие знания">' +
+            '<span class="rt-ico">❓</span>' +
+            '<span class="rt-text"><b>???</b><span class="rt-meta">неизвестно</span></span></div>';
+          continue;
+        }
         const cost = Object.keys(idea.cost).map(k => T.RES[k].icon + Math.ceil(idea.cost[k])).join(' ');
         const cls = 'rt-node type-' + (idea.type || 'tech') + ' state-' + st.state;
         html += '<button class="' + cls + '" data-idea="' + key + '" title="' + esc(idea.desc + ' · ' + idea.reason) + '">' +

@@ -79,7 +79,7 @@
     tanner:    { key: 'tanner',    name: 'Кожевня',   icon: '🟫', cost: { wood: 15, stone: 5 },  base: 8,  max: 1 },
     workshop:  { key: 'workshop',  name: 'Мастерская', icon: '🛠', cost: { wood: 20, stone: 10 }, base: 10, max: 1 },
     well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1 },
-    warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4 },
+    warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4, tech: 'storage' },
     smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' }
   };
 
@@ -106,6 +106,13 @@
       cost: { hide: 8, wood: 5 }, hours: 4,
       desc: 'Кожевник даёт больше одежды из той же кожи.',
       reason: 'С охоты пошла кожа'
+    },
+    storage: {
+      key: 'storage', name: 'Склад', icon: '📦', era: 0,
+      tier: 1, type: 'build',
+      cost: { wood: 12, stone: 6 }, hours: 4,
+      desc: 'Открывает склад: лимиты еды, воды, дерева и камня выше в полтора раза за склад.',
+      reason: 'Запасы некуда складывать, лимиты малы'
     },
     fishing: {
       key: 'fishing', name: 'Рыболовство', icon: '🐟', era: 0,
@@ -474,6 +481,19 @@
     if (kn.done[key] || (kn.research && kn.research.key === key)) return false;
     if ((idea.era || 0) > s.era) return false;
     return !ideaLocked(s, key, owner);
+  }
+
+  // известно ли о идее вообще: неизвестное в древе скрыто туманом
+  function ideaKnown(s, key, owner) {
+    const idea = IDEAS[key];
+    if (!idea) return false;
+    const kn = knowledgeOf(s, owner);
+    if (kn.done[key]) return true;
+    if (!idea.needs) return true;
+    if (idea.needs === 'water') return layerExplored(kn, WATER_LAYER);
+    if (idea.needs === 'copper') return !!kn.found.copper;
+    if (IDEAS[idea.needs]) return !!kn.done[idea.needs];
+    return true;
   }
 
   // идеи, открытые по пререквизитам (ресурсы не учитываем)
@@ -1080,7 +1100,7 @@
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,
     canInsulate, insulate, INSULATE_COST,
-    ideaVisible, ideaLocked, availableIdeas, ideaState, canResearch, startResearch,
+    ideaVisible, ideaLocked, ideaKnown, availableIdeas, ideaState, canResearch, startResearch,
     totalPop, housingOf, seasonOf, timeLabel, effOf, resCap, storageCap,
     rand, log
   };

@@ -92,7 +92,15 @@ runUntil(s, () => T.knows(s, 0, 'nuggets'), 40, 'сбор самородков')
 assert.ok(T.jobCap(s, own(s), 'nuggets') > 0, 'после идеи самородки можно собирать');
 assert.ok(T.ideaVisible(s, 'copperSmelt', 0), 'плавка меди стала видна');
 
-// 10. Вода — второй этап разведки, открывает водные идеи
+// 10. Склад — тоже исследование: в начале постройки нет
+const store = T.create('store');
+assert.equal(T.canBuild(store, 1, 'warehouse').ok, false, 'без идеи склад не построить');
+assert.ok(T.ideaKnown(store, 'storage', 0), 'идея склада известна с начала');
+assert.ok(!T.ideaKnown(store, 'copperSmelt', 0), 'плавка скрыта туманом');
+assert.ok(!T.ideaKnown(store, 'warmHouses', 0), 'утепление скрыто туманом');
+assert.ok(!T.ideaKnown(store, 'fishing', 0), 'рыболовство скрыто туманом до воды');
+
+// 11. Вода — второй этап разведки, открывает водные идеи
 runUntil(s, () => T.myKnowledge(s).explore.layer > 1, 60, 'разведка воды');
 assert.ok(T.ideaVisible(s, 'fishing', 0), 'после воды доступно рыболовство');
 assert.ok(T.ideaVisible(s, 'cleanWater', 0), 'после воды доступно кипячение воды');
@@ -224,6 +232,7 @@ assert.equal(nst.jobs.tanner, 0, 'кожевника нельзя назначи
 // 21. Стройка и работы не занимают одного человека дважды
 const book = T.create('build-book');
 const bst = own(book);
+T.myKnowledge(book).done.storage = true; // склад открывается исследованием
 for (const j of T.JOBS) bst.jobs[j.key] = 0;
 bst.jobs.food = 7;
 assert.ok(T.startBuild(book, 1, 'warehouse').ok, 'стройка склада началась');

@@ -1340,6 +1340,15 @@ td.bad { color: var(--bad); }
 .rt-node.state-done { background: #123526; border-color: #2f8f5c; }
 .rt-node.state-busy { background: #0d3a52; border-color: #1d8cbf; }
 .rt-node.state-locked { opacity: 0.42; filter: saturate(0.45); cursor: default; }
+.rt-node.state-fog {
+  opacity: 0.32;
+  border-style: dashed;
+  background: transparent;
+  cursor: default;
+  filter: blur(0.2px);
+}
+.rt-node.state-fog .rt-text b { letter-spacing: 0.18em; }
+.rt-node.state-fog:hover { opacity: 0.4; }
 .rt-node.state-open:hover { border-color: #6fb7ff; background: #0e1b2e; }
 .rt-why { font-size: 9.5px; color: var(--warn); margin: -6px 0 0 14px; }
 .rt-progress {
