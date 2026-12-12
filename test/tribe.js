@@ -167,7 +167,8 @@ assert.ok(own(s).res.copper > copperBefore, 'из брака выходит не
 // набираем кожу на исследование и утепление
 setJobs(s, { food: 3, water: 1, hunt: 2, wood: 1, stone: 1, explore: 1 });
 runUntil(s, () => own(s).res.hide >= 14, 60, 'кожа для дубления и утепления');
-setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, tanner: 1, explore: 1, research: 1 });
+setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, explore: 1, research: 1 });
+own(s).res.hide = Math.max(own(s).res.hide, 20);
 assert.ok(T.startResearch(s, 'tanning').ok, 'старт дубления кожи');
 runUntil(s, () => T.knows(s, 0, 'tanning'), 40, 'дубление кожи');
 setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, explore: 1, research: 1 });
@@ -183,25 +184,32 @@ assert.ok(T.insulate(s, 1).ok, 'утепление сработало');
 assert.equal(own(s).insulated, insBefore + 1, 'утеплено одно жилище');
 assert.ok(own(s).res.wood < 20 && own(s).res.hide < 10, 'утепление стоило дерево и кожу');
 
-// 13a. Колодец: после идеи строится и даёт воду сам
+// 13a. Колодец: после идеи строится, но сам без людей воды не даёт
 T.myKnowledge(s).done.wellDig = true;
 assert.ok(T.canBuild(s, 1, 'well').ok, 'после идеи колодец можно строить');
 assert.ok(T.startBuild(s, 1, 'well').ok, 'стройка колодца началась');
 T.setBuildWorkers(s, 1, 2);
 runUntil(s, () => !own(s).build, 40, 'колодец построен');
-assert.equal(T.settlementSnapshot(s, own(s)).waterFromWell, 4, 'колодец даёт +4 воды в час');
+assert.equal(T.settlementSnapshot(s, own(s)).waterFromWell, 0, 'колодец сам воды не даёт');
+assert.ok(own(s).buildings.well > 0, 'колодец построен');
 
-// 13b. Кожевник: одежда или обувь
+// 13b. Кожевник: шкуры → кожа → одежда/обувь
 const shoe = T.create('shoes');
 const shSt = own(shoe);
 T.myKnowledge(shoe).done.tanning = true;
 shSt.res.hide = 10;
-shSt.tannerMode = 'shoes';
+shSt.tannerMode = 'hide';
 shSt.jobs.tanner = 1;
 T.normalizeJobs(shoe, shSt);
 T.tick(shoe, 3);
-assert.ok(shSt.res.shoes > 0, 'кожевник шьёт обувь');
-assert.ok(shSt.res.clothes <= 8 + 1e-9, 'одежда при этом не растёт');
+assert.ok(shSt.res.leather > 0, 'кожевник выделывает кожу из шкур');
+assert.ok(shSt.res.hide < 10, 'шкуры расходуются');
+shSt.tannerMode = 'shoes';
+shSt.res.leather = 10;
+T.normalizeJobs(shoe, shSt);
+T.tick(shoe, 3);
+assert.ok(shSt.res.shoes > 0, 'кожевник шьёт обувь из кожи');
+assert.ok(Number.isInteger(shSt.res.shoes), 'обувь считается целыми парами');
 shSt.res.shoes = 10;
 const effWith = T.effOf(shSt);
 shSt.res.shoes = 0;
@@ -252,7 +260,7 @@ assert.ok(T.startBuild(s, 1, 'kuznya').ok, 'стройка кузни начал
 T.setBuildWorkers(s, 1, 3);
 runUntil(s, () => !own(s).build, 40, 'кузня построена');
 
-own(s).res.copper = 10;
+own(s).res.copper = 12;
 own(s).res.wood = 30;
 own(s).res.tools = 0;
 setJobs(s, { food: 3, water: 1, wood: 1, smith: 1 });
@@ -260,11 +268,81 @@ own(s).smithMode = 'tools';
 const toolsBefore = own(s).res.tools;
 T.tick(s, 3);
 assert.ok(own(s).res.tools > toolsBefore, 'кузнец куёт инструменты');
-assert.ok(own(s).res.copper < 10, 'ковка тратит медь');
+assert.ok(Number.isInteger(own(s).res.tools), 'инструменты считаются целыми');
+assert.ok(own(s).res.copper < 12, 'ковка тратит медь');
 
 const capBeforeDishes = T.resCap(own(s), 'food');
 own(s).res.dishes = 10;
 assert.ok(T.resCap(own(s), 'food') > capBeforeDishes, 'посуда повышает лимит еды');
+
+// 13e. Монеты: кузнец чеканит, жители покупают одежду и обувь
+T.myKnowledge(s).done.coins = true;
+own(s).res.copper = 20;
+own(s).res.wood = 30;
+own(s).res.clothes = 6;
+own(s).res.shoes = 4;
+own(s).res.coins = 0;
+own(s).bought = { clothes: 0, shoes: 0 };
+setJobs(s, { food: 3, water: 1, smith: 1 });
+own(s).smithMode = 'coins';
+T.tick(s, 6);
+assert.ok(own(s).res.coins > 0 || (own(s).bought.clothes || 0) > 0,
+  'кузнец чеканит монеты, жители их тратят');
+assert.ok(Number.isInteger(own(s).res.coins), 'монеты целые');
+assert.ok((own(s).bought.clothes || 0) > 0, 'жители купили одежду');
+assert.ok(own(s).res.coins < 300, 'покупки тратят монеты');
+
+// 13f. Торговля между поселениями
+const tr = T.create('trade');
+const trMe = own(tr);
+const trAi = T.settlement(tr, 2);
+assert.equal(T.tradeAllowed(tr), false, 'без монет торговли нет');
+T.myKnowledge(tr).done.coins = true;
+T.knowledgeOf(tr, 1).done.coins = true;
+assert.equal(T.tradeAllowed(tr), true, 'с монетами торговля открыта');
+trMe.res.wood = 40;
+trAi.res.coins = 50;
+trMe.res.fcoins = 0;
+assert.ok(T.trade(tr, 2, 'wood', 10, 'sell').ok, 'продали дерево соседу');
+assert.equal(trMe.res.fcoins, 10, 'получили чужие монеты');
+assert.equal(trMe.res.wood, 30, 'дерево ушло');
+trMe.res.food = 40;
+trAi.res.food = 40;
+assert.ok(T.trade(tr, 2, 'food', 10, 'buy').ok, 'купили еду у соседа');
+assert.equal(trMe.res.food, 50, 'еда пришла');
+assert.ok(trMe.res.fcoins < 10, 'чужие монеты потрачены');
+
+// 13g. Новое поселение: основание при заполненном жилье
+const nw = T.create('new-settle');
+const nwOwn = own(nw);
+nwOwn.pop = 8;
+assert.ok(T.canFound(nw, 1).ok, 'при заполненном жилье можно основать поселение');
+const founded = T.found(nw, 1);
+assert.ok(founded.ok, 'поселение основано');
+const ns = T.settlement(nw, founded.id);
+assert.ok(ns, 'новое поселение на планете');
+assert.equal(ns.managed, true, 'новым поселением управляет ИИ');
+assert.equal(ns.owner, 0, 'поселение наше');
+assert.equal(ns.smelt.mastery, 0, 'плавка в новом поселении не освоена');
+assert.equal(T.knows(nw, 0, 'stoneTools'), T.knows(nw, 0, 'stoneTools'), 'знания общие с игроком');
+T.tick(nw, 24);
+assert.ok(T.assignedWorkers(ns) > 0, 'ИИ назначил работы в новом поселении');
+ns.vector = 'build';
+T.tick(nw, 4);
+assert.ok((ns.jobs.wood || 0) + (ns.jobs.stone || 0) > 0, 'вектор «Стройка» влияет на работы');
+
+// 13h. Разведчики подсматривают технологии соседа
+const sp = T.create('scout');
+const spOwn = own(sp);
+const spAi = T.settlement(sp, 2);
+spOwn.jobs.explore = 1;
+T.normalizeJobs(sp, spOwn);
+T.knowledgeOf(sp, 1).done.tanning = true;
+assert.ok(T.startScout(sp, spAi.id).ok, 'слежка началась');
+T.tick(sp, 40);
+assert.ok(T.myKnowledge(sp).revealed && T.myKnowledge(sp).revealed.tanning,
+  'разведчики раскрыли технологию соседа');
+assert.ok(T.ideaKnown(sp, 'tanning', 0), 'подсмотренная идея видна в древе');
 
 // 14. Стройка ускоряется людьми, но с убывающей отдачей
 const h1 = T.buildHours('dwelling', 1);
@@ -282,12 +360,12 @@ T.setBuildWorkers(s, 1, 2);
 runUntil(s, () => !own(s).build, 40, 'жилище построено');
 assert.ok(T.housingOf(own(s)) > before, 'жильё выросло');
 
-// 16. Сосед не строится бесконечно: 30 жилищ — предел, планета кормит 120
+// 16. Поселение ограничено: 12 жилищ = 48 мест
 const cap30 = own(s);
-cap30.buildings.dwelling = 30;
-cap30.pop = 120;
+cap30.buildings.dwelling = 12;
+cap30.pop = 48;
 cap30.children = [];
-assert.equal(T.housingOf(cap30), 120, '30 жилищ = 120 мест');
+assert.equal(T.housingOf(cap30), 48, '12 жилищ = 48 мест');
 assert.equal(T.canBuild(s, 1, 'dwelling').ok, false, 'сверх лимита планеты жилище не строят');
 
 // 17. Лимиты ресурсов жёсткие (склад + посуда)

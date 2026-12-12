@@ -150,8 +150,8 @@
       const show = v >= 0.05 || rate != null;
       let tip = '';
       if (k === 'water') {
-        tip = ' title="Работы: +' + sn.waterFromJobs + '/ч, колодец: +' +
-          sn.waterFromWell + '/ч, жители пьют: −' + sn.waterUse + '/ч"';
+        tip = ' title="Работы: +' + sn.waterFromJobs + '/ч (по ' + sn.waterPerWorker +
+          '/ч с человека), жители пьют: −' + sn.waterUse + '/ч"';
       } else if (k === 'food') {
         tip = ' title="Собирательство, охота и рыболовство минус еда жителей"';
       }
@@ -189,8 +189,8 @@
     const st = selected();
     if (!st) { box.innerHTML = ''; return; }
 
-    if (st.owner !== 0) {
-      box.innerHTML = renderObserve(st);
+    if (st.owner !== 0 || st.managed) {
+      box.innerHTML = renderManaged(st);
       return;
     }
 
@@ -231,8 +231,9 @@
       html += '<div class="tr-craft">' +
         '<div class="tr-craft-top"><span>🟫 Кожевня</span><b>' + (st.jobs.tanner || 0) + '</b></div>' +
         '<div class="tr-modes">' +
-        '<button class="tr-mode' + (st.tannerMode === 'clothes' ? ' on' : '') + '" data-tmode="clothes" title="Одежда: жители довольны">Одежда</button>' +
-        '<button class="tr-mode' + (st.tannerMode === 'shoes' ? ' on' : '') + '" data-tmode="shoes" title="Обувь: +5% эффективности, если хватает всем">Обувь</button>' +
+        '<button class="tr-mode' + (st.tannerMode === 'hide' ? ' on' : '') + '" data-tmode="hide" title="Шкуры → кожа">Шкуры</button>' +
+        '<button class="tr-mode' + (st.tannerMode === 'clothes' ? ' on' : '') + '" data-tmode="clothes" title="Кожа → одежда: жители довольны">Одежда</button>' +
+        '<button class="tr-mode' + (st.tannerMode === 'shoes' ? ' on' : '') + '" data-tmode="shoes" title="Кожа → обувь: +5% эффективности">Обувь</button>' +
         '</div></div>';
     }
 
@@ -255,11 +256,15 @@
 
     if ((st.buildings.kuznya || 0) > 0) {
       const canWare = T.knows(s, 0, 'copperWare');
+      const canCoins = T.knows(s, 0, 'coins');
       html += '<div class="tr-craft">' +
         '<div class="tr-craft-top"><span>🔨 Кузня</span><b>' + (st.jobs.smith || 0) + '</b></div>' +
         '<div class="tr-modes">' +
         '<button class="tr-mode' + (st.smithMode === 'tools' ? ' on' : '') + '" data-smode="tools" title="Медные инструменты: прочнее камня">Инструменты</button>' +
         '<button class="tr-mode' + (st.smithMode === 'weapons' ? ' on' : '') + '" data-smode="weapons" title="Медное оружие">Оружие</button>' +
+        '<button class="tr-mode' + (st.smithMode === 'coins' ? ' on' : '') + '" data-smode="coins"' +
+        (canCoins ? ' title="Монеты: жители получают плату и покупают одежду"' : ' disabled title="Сначала изучите монеты"') +
+        '>Монеты</button>' +
         '<button class="tr-mode' + (st.smithMode === 'dishes' ? ' on' : '') + '" data-smode="dishes"' +
         (canWare ? ' title="Посуда: +1 к лимитам еды и воды за штуку"' : ' disabled title="Сначала изучите медную посуду"') +
         '>Посуда</button>' +
@@ -337,19 +342,78 @@
           '<button class="tr-btn" data-insulate="1"' + (chk.ok ? '' : ' disabled title="' + esc(chk.why) + '"') + '>+</button>' +
           '</div>';
       }
+      const fchk = T.canFound(s, st.id);
+      html += '<div class="tr-insulate tr-found">' +
+        '<div class="tr-build-main">' +
+        '<div class="tr-build-name">🏕 Основать поселение</div>' +
+        '<div class="small muted">Нужно 6 жителей и жильё, заполненное на 75%</div>' +
+        (fchk.ok ? '' : '<div class="tr-lock">' + esc(fchk.why) + '</div>') +
+        '</div>' +
+        '<button class="tr-btn" data-found="1"' + (fchk.ok ? '' : ' disabled title="' + esc(fchk.why) + '"') + '>+</button>' +
+        '</div>';
     }
     html += '</div>';
     return html;
   }
 
-  function renderObserve(st) {
+  const VECTORS = [
+    { key: 'balanced', label: 'Баланс', icon: '⚖' },
+    { key: 'food', label: 'Еда', icon: '🍖' },
+    { key: 'build', label: 'Стройка', icon: '🧱' },
+    { key: 'science', label: 'Наука', icon: '📖' }
+  ];
+
+  function renderManaged(st) {
+    const own = st.owner === 0;
     const sn = T.settlementSnapshot(state, st);
-    return '<div class="tr-card"><h3>' + st.name + '</h3>' +
-      '<div class="small muted">Живёт своей жизнью. Что делает племя — не видно: только общие сведения.</div>' +
+    let html = '<div class="tr-card"><h3>' + st.name + (own ? ' · под ИИ' : '') + '</h3>' +
+      '<div class="small muted">' + (own
+        ? 'Поселением управляет ИИ. Вы задаёте вектор развития и смотрите.'
+        : 'Живёт своей жизнью. Видно только общее.') + '</div>' +
       '<div class="tr-row"><span>Население</span><b id="obsPop">' + st.pop + '</b></div>' +
       '<div class="tr-row"><span>Жильё</span><b id="obsHouse">' + T.housingOf(st) + '</b></div>' +
       '<div class="tr-row"><span>Счастье</span><b>' + sn.happiness + '</b></div>' +
       '</div>';
+
+    if (own) {
+      html += '<div class="tr-card"><h3>Вектор развития</h3>' +
+        '<div class="tr-modes tr-vectors">' + VECTORS.map(v =>
+          '<button class="tr-mode' + (st.vector === v.key ? ' on' : '') + '" data-vector="' + v.key + '">' +
+          v.icon + ' ' + v.label + '</button>').join('') + '</div>' +
+        '<div class="small muted">ИИ сам решает, как этого достичь.</div></div>';
+      return html;
+    }
+
+    // торговля с соседом
+    html += '<div class="tr-card"><h3>Торговля</h3>';
+    if (T.tradeAllowed(state)) {
+      const f = Math.floor(st.res.coins || 0);
+      const mine = Math.floor(T.capital(state).res.fcoins || 0);
+      html += '<div class="small muted">У соседа монет: <b>' + f + '</b> · у вас чужих монет: <b>' + mine + '</b></div>';
+      html += '<div class="tr-trade-row"><span>Продать</span>' +
+        '<button class="tr-btn" data-trade="sell:wood:10">10 🌲</button>' +
+        '<button class="tr-btn" data-trade="sell:food:10">10 🍖</button>' +
+        '<button class="tr-btn" data-trade="sell:copper:5">5 🟠</button></div>';
+      html += '<div class="tr-trade-row"><span>Купить</span>' +
+        '<button class="tr-btn" data-trade="buy:food:10">10 🍖</button>' +
+        '<button class="tr-btn" data-trade="buy:stone:10">10 ⛰</button>' +
+        '<button class="tr-btn" data-trade="buy:leather:5">5 🟤</button></div>';
+    } else {
+      html += '<div class="small muted">Откроется, когда оба племени освоят монеты.</div>';
+    }
+    html += '</div>';
+
+    // слежка разведчиков
+    const scouting = state.scout && state.scout.sid === st.id;
+    html += '<div class="tr-card"><h3>Разведка соседа</h3>' +
+      '<div class="small muted">Разведчики могут подсмотреть технологии соседа.</div>' +
+      (scouting
+        ? '<div class="tr-row"><span>Прогресс</span><b>' + Math.round(state.scout.progress / 8 * 100) + '%</b></div>' +
+          '<div class="tr-bar"><i style="width:' + Math.min(100, state.scout.progress / 8 * 100) + '%"></i></div>' +
+          '<button class="tr-btn" data-scout="stop">Прекратить</button>'
+        : '<button class="tr-btn" data-scout="start">Следить</button>') +
+      '</div>';
+    return html;
   }
 
   function jobInfo(s, st, key) {
@@ -365,8 +429,8 @@
         if (!T.knows(s, 0, 'bowSpear')) return '🔒 нужны «Лук и копьё»';
         return '🏹 2 оружия на охотника · 🍖 + 🟫';
       case 'tanner': {
-        const mode = st.tannerMode === 'shoes' ? 'обувь' : 'одежда';
-        return '🟫 кожа → ' + mode + (T.knows(s, 0, 'tanning') ? ' (дубление: +50%)' : '') +
+        const m = { hide: 'шкуры → кожа', clothes: 'кожа → одежда', shoes: 'кожа → обувь' }[st.tannerMode] || '';
+        return '🟫 ' + m + (T.knows(s, 0, 'tanning') ? ' · дубление: +50%' : '') +
           (st.masterMode === 'knife' && (st.res.tools || 0) > 0 ? ' · нож: +30%' : '');
       }
       case 'master': {
@@ -381,7 +445,7 @@
           ? ' (дерево)' : ' (дерево + камень)');
       }
       case 'smith': {
-        const m = { tools: 'медные инструменты', weapons: 'медное оружие', dishes: 'медная посуда' }[st.smithMode] || '';
+        const m = { tools: 'медные инструменты', weapons: 'медное оружие', coins: 'монеты', dishes: 'медная посуда' }[st.smithMode] || '';
         return '🔨 ' + m + ' · медь + дерево';
       }
       case 'explore': return '🔭 открывает поверхность и воду · ваше племя';
@@ -433,7 +497,7 @@
       (byTier[t] = byTier[t] || []).push(key);
     }
     const tiers = Object.keys(byTier).map(Number).sort((a, b) => a - b);
-    const tierNames = ['Основы', 'Развитие', 'Мастерство', 'Ремесло', 'Быт'];
+    const tierNames = ['Основы', 'Развитие', 'Мастерство', 'Ремесло', 'Быт', 'Обмен'];
     let html = '';
     for (const t of tiers) {
       html += '<div class="rt-col" data-tier="' + t + '">' +
@@ -680,8 +744,8 @@
       if (rf) rf.className = 'tr-rate ' + (ss.foodRate >= 0 ? 'pos' : 'neg');
       if (rw) {
         rw.className = 'tr-rate ' + (ss.waterRate >= 0 ? 'pos' : 'neg');
-        rw.title = 'Работы: +' + ss.waterFromJobs + '/ч, колодец: +' + ss.waterFromWell +
-          '/ч, жители пьют: −' + ss.waterUse + '/ч';
+        rw.title = 'Работы: +' + ss.waterFromJobs + '/ч (по ' + ss.waterPerWorker +
+          '/ч с человека), жители пьют: −' + ss.waterUse + '/ч';
       }
       if (ss.build) setText('leftBuildPct', Math.round(ss.build.progress * 100) + '%');
 
@@ -752,9 +816,11 @@
       st && st.owner === 0 ? st.tannerMode + st.smithMode : '-',
       Object.keys(st ? T.knowledgeOf(s, st.owner).done : kn.done).sort().join(','), st ? st.pop : '-',
       st && st.smelt.mastery >= 1 ? 1 : 0, st ? (st.insulated || 0) : '-'];
-    if (st && st.owner !== 0) {
-      // у соседа видно только население, жильё и счастье
-      rSig.push(st.pop, T.housingOf(st), Math.round(st.happiness / 5));
+    if (st && (st.owner !== 0 || st.managed)) {
+      rSig.push(st.pop, T.housingOf(st), Math.round(st.happiness / 5),
+        st.vector || '-', Math.floor((st.res.coins || 0) / 5),
+        s.scout ? s.scout.sid + ':' + Math.round(s.scout.progress * 2) : '-',
+        Math.floor((T.capital(s).res.fcoins || 0) / 5));
     } else if (st && rightTab === 'build' && !st.build) {
       rSig.push(Object.keys(T.BUILDINGS).map(k => T.canBuild(s, st.id, k).ok ? 1 : 0).join(''));
     }
@@ -852,7 +918,32 @@
       }
 
       const st = selected();
-      if (!st || st.owner !== 0) return;
+      if (!st) return;
+
+      // торговля и слежка доступны и при выбранном чужом поселении
+      const tradeAttr = t.getAttribute('data-trade');
+      if (tradeAttr) {
+        const p = tradeAttr.split(':');
+        const r = T.trade(state, 2, p[1], Number(p[2]), p[0]);
+        if (!r.ok) toast(r.why);
+        else { rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
+        return;
+      }
+      const scout = t.getAttribute('data-scout');
+      if (scout) {
+        if (scout === 'start') {
+          const r = T.startScout(state, st.id);
+          if (!r.ok) toast(r.why);
+        } else {
+          T.stopScout(state);
+        }
+        rightSig = ''; renderRight(); updateLive();
+        return;
+      }
+      const vector = t.getAttribute('data-vector');
+      if (vector) { st.vector = vector; rightSig = ''; renderRight(); updateLive(); return; }
+
+      if (st.owner !== 0) return;
 
       const mode = t.getAttribute('data-mode');
       if (mode) { st.masterMode = mode; rightSig = ''; renderRight(); updateLive(); return; }
@@ -875,6 +966,17 @@
         const r = T.insulate(state, st.id);
         if (!r.ok) toast(r.why);
         else { rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
+        return;
+      }
+      if (t.getAttribute('data-found')) {
+        const r = T.found(state, st.id);
+        if (!r.ok) toast(r.why);
+        else {
+          selectedId = r.id;
+          leftSig = ''; rightSig = ''; bottomSig = '';
+          renderPlanet(); renderLeft(); renderRight(); updateLive();
+          toast('Поселение основано. Им управляет ИИ — задайте вектор.');
+        }
         return;
       }
       const rk = t.getAttribute('data-research');
