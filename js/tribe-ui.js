@@ -227,14 +227,42 @@
     }
     html += '</div>';
 
+    if ((st.buildings.tanner || 0) > 0) {
+      html += '<div class="tr-craft">' +
+        '<div class="tr-craft-top"><span>🟫 Кожевня</span><b>' + (st.jobs.tanner || 0) + '</b></div>' +
+        '<div class="tr-modes">' +
+        '<button class="tr-mode' + (st.tannerMode === 'clothes' ? ' on' : '') + '" data-tmode="clothes" title="Одежда: жители довольны">Одежда</button>' +
+        '<button class="tr-mode' + (st.tannerMode === 'shoes' ? ' on' : '') + '" data-tmode="shoes" title="Обувь: +5% эффективности, если хватает всем">Обувь</button>' +
+        '</div></div>';
+    }
+
     if ((st.buildings.workshop || 0) > 0) {
+      const canTools = T.knows(s, 0, 'stoneTools');
       html += '<div class="tr-craft">' +
         '<div class="tr-craft-top"><span>🛠 Мастерская</span><b>' + (st.jobs.master || 0) + '</b></div>' +
         '<div class="tr-modes">' +
-        '<button class="tr-mode' + (st.masterMode === 'weapons' ? ' on' : '') + '" data-mode="weapons" title="2 оружия в час">Оружие</button>' +
-        '<button class="tr-mode' + (st.masterMode === 'tools' ? ' on' : '') + '" data-mode="tools"' +
-        (T.knows(s, 0, 'stoneTools') ? ' title="1.5 инструмента в час"' : ' disabled title="Сначала изучите каменные инструменты"') +
-        '>Инструменты</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'bow' ? ' on' : '') + '" data-mode="bow" title="Лук: охота даёт +50% еды">Лук</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'spear' ? ' on' : '') + '" data-mode="spear" title="Копьё: охота даёт +80% кожи">Копьё</button>' +
+        '</div><div class="tr-modes">' +
+        '<button class="tr-mode' + (st.masterMode === 'axe' ? ' on' : '') + '" data-mode="axe"' +
+        (canTools ? ' title="Топор: +30% дерева"' : ' disabled title="Сначала изучите каменные инструменты"') + '>Топор</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'pick' ? ' on' : '') + '" data-mode="pick"' +
+        (canTools ? ' title="Кирка: +30% камня"' : ' disabled') + '>Кирка</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'knife' ? ' on' : '') + '" data-mode="knife"' +
+        (canTools ? ' title="Нож: +30% к работе кожевника"' : ' disabled') + '>Нож</button>' +
+        '</div></div>';
+    }
+
+    if ((st.buildings.kuznya || 0) > 0) {
+      const canWare = T.knows(s, 0, 'copperWare');
+      html += '<div class="tr-craft">' +
+        '<div class="tr-craft-top"><span>🔨 Кузня</span><b>' + (st.jobs.smith || 0) + '</b></div>' +
+        '<div class="tr-modes">' +
+        '<button class="tr-mode' + (st.smithMode === 'tools' ? ' on' : '') + '" data-smode="tools" title="Медные инструменты: прочнее камня">Инструменты</button>' +
+        '<button class="tr-mode' + (st.smithMode === 'weapons' ? ' on' : '') + '" data-smode="weapons" title="Медное оружие">Оружие</button>' +
+        '<button class="tr-mode' + (st.smithMode === 'dishes' ? ' on' : '') + '" data-smode="dishes"' +
+        (canWare ? ' title="Посуда: +1 к лимитам еды и воды за штуку"' : ' disabled title="Сначала изучите медную посуду"') +
+        '>Посуда</button>' +
         '</div></div>';
     }
 
@@ -336,8 +364,26 @@
       case 'hunt':
         if (!T.knows(s, 0, 'bowSpear')) return '🔒 нужны «Лук и копьё»';
         return '🏹 2 оружия на охотника · 🍖 + 🟫';
-      case 'tanner': return '🟫 кожа → 🧵 одежда' + (T.knows(s, 0, 'tanning') ? ' (дубление: +50%)' : '');
-      case 'master': return st.masterMode === 'tools' ? '🪓 инструменты (дерево + камень)' : '🏹 оружие (дерево)';
+      case 'tanner': {
+        const mode = st.tannerMode === 'shoes' ? 'обувь' : 'одежда';
+        return '🟫 кожа → ' + mode + (T.knows(s, 0, 'tanning') ? ' (дубление: +50%)' : '') +
+          (st.masterMode === 'knife' && (st.res.tools || 0) > 0 ? ' · нож: +30%' : '');
+      }
+      case 'master': {
+        const m = {
+          bow: '🏹 лук: охота +50% еды',
+          spear: '🏹 копьё: охота +80% кожи',
+          axe: '🪓 топор: +30% дерева',
+          pick: '⛏ кирка: +30% камня',
+          knife: '🔪 нож: +30% кожевнику'
+        }[st.masterMode] || '';
+        return m + (st.masterMode === 'bow' || st.masterMode === 'spear'
+          ? ' (дерево)' : ' (дерево + камень)');
+      }
+      case 'smith': {
+        const m = { tools: 'медные инструменты', weapons: 'медное оружие', dishes: 'медная посуда' }[st.smithMode] || '';
+        return '🔨 ' + m + ' · медь + дерево';
+      }
       case 'explore': return '🔭 открывает поверхность и воду · ваше племя';
       case 'research': return '📖 время на изучение · ваше племя';
       case 'nuggets': {
@@ -387,10 +433,11 @@
       (byTier[t] = byTier[t] || []).push(key);
     }
     const tiers = Object.keys(byTier).map(Number).sort((a, b) => a - b);
+    const tierNames = ['Основы', 'Развитие', 'Мастерство', 'Ремесло', 'Быт'];
     let html = '';
     for (const t of tiers) {
       html += '<div class="rt-col" data-tier="' + t + '">' +
-        '<div class="rt-col-head">' + (t === 0 ? 'Основы' : t === 1 ? 'Развитие' : 'Мастерство') + '</div>';
+        '<div class="rt-col-head">' + (tierNames[t] || ('Ярус ' + (t + 1))) + '</div>';
       for (const key of byTier[t]) {
         const idea = T.IDEAS[key];
         const st = T.ideaState(s, key, 0);
@@ -631,7 +678,11 @@
       setText('rate-water', (ss.waterRate >= 0 ? '+' : '') + ss.waterRate.toFixed(1) + '/ч');
       const rf = $('rate-food'), rw = $('rate-water');
       if (rf) rf.className = 'tr-rate ' + (ss.foodRate >= 0 ? 'pos' : 'neg');
-      if (rw) rw.className = 'tr-rate ' + (ss.waterRate >= 0 ? 'pos' : 'neg');
+      if (rw) {
+        rw.className = 'tr-rate ' + (ss.waterRate >= 0 ? 'pos' : 'neg');
+        rw.title = 'Работы: +' + ss.waterFromJobs + '/ч, колодец: +' + ss.waterFromWell +
+          '/ч, жители пьют: −' + ss.waterUse + '/ч';
+      }
       if (ss.build) setText('leftBuildPct', Math.round(ss.build.progress * 100) + '%');
 
       if (st.owner === 0) {
@@ -698,6 +749,7 @@
 
     const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
       st ? JSON.stringify(st.buildings) : '-', st && st.owner === 0 ? st.masterMode : '-',
+      st && st.owner === 0 ? st.tannerMode + st.smithMode : '-',
       Object.keys(st ? T.knowledgeOf(s, st.owner).done : kn.done).sort().join(','), st ? st.pop : '-',
       st && st.smelt.mastery >= 1 ? 1 : 0, st ? (st.insulated || 0) : '-'];
     if (st && st.owner !== 0) {
@@ -803,7 +855,11 @@
       if (!st || st.owner !== 0) return;
 
       const mode = t.getAttribute('data-mode');
-      if (mode) { st.masterMode = mode; renderRight(); updateLive(); return; }
+      if (mode) { st.masterMode = mode; rightSig = ''; renderRight(); updateLive(); return; }
+      const tmode = t.getAttribute('data-tmode');
+      if (tmode) { st.tannerMode = tmode; rightSig = ''; renderRight(); updateLive(); return; }
+      const smode = t.getAttribute('data-smode');
+      if (smode) { st.smithMode = smode; rightSig = ''; renderRight(); updateLive(); return; }
 
       const bs = t.getAttribute('data-build-start');
       if (bs) {

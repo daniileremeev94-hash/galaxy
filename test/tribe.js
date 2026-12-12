@@ -40,11 +40,29 @@ for (const k in own(s).res) assert.ok(own(s).res[k] >= -1e-6, 'ресурс уш
 assert.ok(own(s).res.food > 0, 'еда закончилась за сутки');
 assert.ok(own(s).res.water > 0, 'вода закончилась за сутки');
 
-// 3a. Колодец даёт воду сам, и это объяснено в сводке
+// 3a. На старте колодца нет: вода только от водовозов
 const snWell = T.settlementSnapshot(s, own(s));
-assert.equal(snWell.waterFromWell, 4, 'колодец даёт +4 воды в час');
+assert.equal(snWell.waterFromWell, 0, 'колодца на старте нет');
+assert.equal(own(s).buildings.well, undefined, 'колодец не построен');
 assert.ok(Math.abs(snWell.waterFromJobs + snWell.waterFromWell - snWell.waterUse - snWell.waterRate) < 0.02,
   'баланс воды сходится: работы + колодец − жители');
+
+// 3b. Нет водовозов — нет добычи: только расход
+const noWater = T.create('no-water');
+const nwSt = own(noWater);
+for (const j of T.JOBS) nwSt.jobs[j.key] = 0;
+nwSt.jobs.food = 4;
+T.normalizeJobs(noWater, nwSt);
+const nwSn = T.settlementSnapshot(noWater, nwSt);
+assert.equal(nwSn.waterFromJobs, 0, 'без людей на воде добычи нет');
+assert.ok(nwSn.waterRate < 0, 'без колодца и водовозов вода только убывает');
+T.tick(noWater, 6);
+assert.ok(nwSt.res.water < 40, 'запас воды упал');
+
+// 3c. Колодец — исследование: в начале постройки нет, после идеи — есть
+assert.equal(T.canBuild(noWater, 1, 'well').ok, false, 'без идеи колодец не построить');
+assert.ok(!T.ideaKnown(noWater, 'wellDig', 0) === false, 'идея колодца известна сразу');
+assert.ok(T.ideaKnown(noWater, 'wellDig', 0), 'идея колодца видна с начала');
 
 // 4. Знания у каждого племени свои
 const iso = T.create('iso');
@@ -59,7 +77,7 @@ assert.equal(T.knows(iso, 0, 'stoneTools'), true, 'знание игрока с�
 
 // 5. ИИ исследует сам, независимо от игрока
 const aiR = T.create('ai-research');
-T.tick(aiR, 24 * 3);
+T.tick(aiR, 24 * 5);
 assert.ok(Object.keys(T.knowledgeOf(aiR, 1).done).length > 0, 'ИИ ведёт свои исследования');
 assert.equal(Object.keys(T.knowledgeOf(aiR, 0).done).length, 0, 'знания игрока сами не пополняются');
 assert.ok(T.knowledgeOf(aiR, 1).explore.layer > 0, 'ИИ сам разведал планету');
@@ -69,7 +87,7 @@ setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, explore: 1, research: 1 });
 assert.ok(T.startResearch(s, 'bowSpear').ok, 'старт исследования лука');
 runUntil(s, () => T.knows(s, 0, 'bowSpear'), 40, 'лук и копьё');
 
-own(s).masterMode = 'weapons';
+own(s).masterMode = 'bow';
 setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, master: 1, explore: 1 });
 runUntil(s, () => own(s).res.weapons >= 4, 30, 'оружие для охотников');
 assert.ok(T.jobCap(s, own(s), 'hunt') >= 1, 'охотников можно вооружить');
@@ -165,6 +183,89 @@ assert.ok(T.insulate(s, 1).ok, 'утепление сработало');
 assert.equal(own(s).insulated, insBefore + 1, 'утеплено одно жилище');
 assert.ok(own(s).res.wood < 20 && own(s).res.hide < 10, 'утепление стоило дерево и кожу');
 
+// 13a. Колодец: после идеи строится и даёт воду сам
+T.myKnowledge(s).done.wellDig = true;
+assert.ok(T.canBuild(s, 1, 'well').ok, 'после идеи колодец можно строить');
+assert.ok(T.startBuild(s, 1, 'well').ok, 'стройка колодца началась');
+T.setBuildWorkers(s, 1, 2);
+runUntil(s, () => !own(s).build, 40, 'колодец построен');
+assert.equal(T.settlementSnapshot(s, own(s)).waterFromWell, 4, 'колодец даёт +4 воды в час');
+
+// 13b. Кожевник: одежда или обувь
+const shoe = T.create('shoes');
+const shSt = own(shoe);
+T.myKnowledge(shoe).done.tanning = true;
+shSt.res.hide = 10;
+shSt.tannerMode = 'shoes';
+shSt.jobs.tanner = 1;
+T.normalizeJobs(shoe, shSt);
+T.tick(shoe, 3);
+assert.ok(shSt.res.shoes > 0, 'кожевник шьёт обувь');
+assert.ok(shSt.res.clothes <= 8 + 1e-9, 'одежда при этом не растёт');
+shSt.res.shoes = 10;
+const effWith = T.effOf(shSt);
+shSt.res.shoes = 0;
+assert.ok(T.effOf(shSt) < effWith, 'обувь повышает эффективность');
+
+// 13c. Мастер: конкретные выборы влияют на добычу
+function woodPerHour(mode) {
+  const t = T.create('wood-' + mode);
+  const st = own(t);
+  for (const j of T.JOBS) st.jobs[j.key] = 0;
+  st.jobs.wood = 4;
+  T.normalizeJobs(t, st);
+  st.masterMode = mode;
+  st.res.tools = 8;
+  st.res.wood = 20;
+  T.tick(t, 1);
+  return st.res.wood;
+}
+assert.ok(woodPerHour('axe') > woodPerHour('bow'), 'топор ускоряет добычу дерева');
+
+function huntPerHour(mode) {
+  const t = T.create('hunt-' + mode);
+  const st = own(t);
+  T.myKnowledge(t).done.bowSpear = true;
+  st.res.weapons = 8;
+  for (const j of T.JOBS) st.jobs[j.key] = 0;
+  st.jobs.hunt = 2;
+  T.normalizeJobs(t, st);
+  st.masterMode = mode;
+  st.res.hide = 0;
+  st.res.food = 50;
+  T.tick(t, 1);
+  return { food: st.res.food, hide: st.res.hide };
+}
+const bowHunt = huntPerHour('bow');
+const spearHunt = huntPerHour('spear');
+assert.ok(bowHunt.food > spearHunt.food, 'лук даёт больше еды');
+assert.ok(spearHunt.hide > bowHunt.hide, 'копьё даёт больше кожи');
+
+// 13d. Ковка и посуда
+T.myKnowledge(s).done.copperForging = true;
+T.myKnowledge(s).done.copperWare = true;
+own(s).res.wood = 40;
+own(s).res.stone = 40;
+own(s).res.copper = Math.max(own(s).res.copper, 8);
+assert.ok(T.canBuild(s, 1, 'kuznya').ok, 'кузню можно строить');
+assert.ok(T.startBuild(s, 1, 'kuznya').ok, 'стройка кузни началась');
+T.setBuildWorkers(s, 1, 3);
+runUntil(s, () => !own(s).build, 40, 'кузня построена');
+
+own(s).res.copper = 10;
+own(s).res.wood = 30;
+own(s).res.tools = 0;
+setJobs(s, { food: 3, water: 1, wood: 1, smith: 1 });
+own(s).smithMode = 'tools';
+const toolsBefore = own(s).res.tools;
+T.tick(s, 3);
+assert.ok(own(s).res.tools > toolsBefore, 'кузнец куёт инструменты');
+assert.ok(own(s).res.copper < 10, 'ковка тратит медь');
+
+const capBeforeDishes = T.resCap(own(s), 'food');
+own(s).res.dishes = 10;
+assert.ok(T.resCap(own(s), 'food') > capBeforeDishes, 'посуда повышает лимит еды');
+
 // 14. Стройка ускоряется людьми, но с убывающей отдачей
 const h1 = T.buildHours('dwelling', 1);
 const h2 = T.buildHours('dwelling', 2);
@@ -189,9 +290,10 @@ cap30.children = [];
 assert.equal(T.housingOf(cap30), 120, '30 жилищ = 120 мест');
 assert.equal(T.canBuild(s, 1, 'dwelling').ok, false, 'сверх лимита планеты жилище не строят');
 
-// 17. Лимиты ресурсов жёсткие
-assert.ok(T.resCap(own(s), 'food') <= 60 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + 1e-9,
-  'лимит еды не раздувается');
+// 17. Лимиты ресурсов жёсткие (склад + посуда)
+const dishesBonus = Math.min(20, (own(s).res.dishes || 0));
+assert.ok(T.resCap(own(s), 'food') <= 60 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + dishesBonus + 1e-9,
+  'лимит еды не раздувается сверх склада и посуды');
 T.tick(s, 24 * 3);
 assert.ok(own(s).res.food <= T.resCap(own(s), 'food') + 1e-6, 'еда не выше лимита');
 

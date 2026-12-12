@@ -11,7 +11,7 @@
   'use strict';
 
   const CFG = {
-    VERSION: 5,
+    VERSION: 6,
     DAY_HOURS: 24,
     SEASON_HOURS: 24,
     MAX_POP: 120,
@@ -45,6 +45,7 @@
     stone:   { name: 'Камень',      icon: '⛰', unit: 'ед' },
     hide:    { name: 'Кожа',        icon: '🟫', unit: 'ед' },
     clothes: { name: 'Одежда',      icon: '🧵', unit: 'шт' },
+    shoes:   { name: 'Обувь',       icon: '👟', unit: 'пар' },
     weapons: { name: 'Оружие',      icon: '🏹', unit: 'шт' },
     tools:   { name: 'Инструменты', icon: '🪓', unit: 'шт' },
     ore:     { name: 'Самородки',   icon: '🪙', unit: 'ед' },
@@ -56,7 +57,7 @@
   // Базовые лимиты склада. Склад повышает их в полтора раза за штуку.
   const CAPS = {
     food: 60, water: 60, wood: 80, stone: 80, hide: 30,
-    ore: 100, copper: 50, scrap: 20, clothes: 30,
+    ore: 100, copper: 50, scrap: 20, clothes: 30, shoes: 20,
     weapons: 20, tools: 20, dishes: 20
   };
 
@@ -71,6 +72,7 @@
     { key: 'explore',  name: 'Разведка',       icon: '🔭', fixed: Infinity },
     { key: 'research', name: 'Исследования',   icon: '📖', fixed: Infinity },
     { key: 'nuggets',  name: 'Самородки',      icon: '🪙', fixed: Infinity },
+    { key: 'smith',    name: 'Кузнец',         icon: '🔨', fixed: 2, building: 'kuznya' },
     { key: 'smelter',  name: 'Плавка',         icon: '🔥', fixed: 1, building: 'smelter' }
   ];
 
@@ -78,9 +80,10 @@
     dwelling:  { key: 'dwelling',  name: 'Жилище',    icon: '🛖', cost: { wood: 10, stone: 5 },  base: 6,  max: 30, housing: 4 },
     tanner:    { key: 'tanner',    name: 'Кожевня',   icon: '🟫', cost: { wood: 15, stone: 5 },  base: 8,  max: 1 },
     workshop:  { key: 'workshop',  name: 'Мастерская', icon: '🛠', cost: { wood: 20, stone: 10 }, base: 10, max: 1 },
-    well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1 },
+    well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1, tech: 'wellDig' },
     warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4, tech: 'storage' },
-    smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' }
+    smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' },
+    kuznya:    { key: 'kuznya',    name: 'Кузня',     icon: '🔨', cost: { wood: 25, stone: 20, copper: 6 }, base: 10, max: 1, tech: 'copperForging' }
   };
 
   // type: tech — знание, work — открывает работу, build — открывает постройку,
@@ -113,6 +116,13 @@
       cost: { wood: 12, stone: 6 }, hours: 4,
       desc: 'Открывает склад: лимиты еды, воды, дерева и камня выше в полтора раза за склад.',
       reason: 'Запасы некуда складывать, лимиты малы'
+    },
+    wellDig: {
+      key: 'wellDig', name: 'Колодец', icon: '💧', era: 0,
+      tier: 1, type: 'build',
+      cost: { wood: 10, stone: 6 }, hours: 4,
+      desc: 'Открывает колодец: он даёт воду сам, без водовозов.',
+      reason: 'Вода далеко, носить тяжело'
     },
     fishing: {
       key: 'fishing', name: 'Рыболовство', icon: '🐟', era: 0,
@@ -155,6 +165,20 @@
       cost: { wood: 25, stone: 20 }, hours: 8,
       desc: 'Открывает плавильню: медь, посуда, путь к сплавам.',
       reason: 'Самородки собраны, пора плавить'
+    },
+    copperForging: {
+      key: 'copperForging', name: 'Ковка меди', icon: '🔨', era: 0,
+      tier: 3, type: 'build', needs: 'copperSmelt',
+      cost: { copper: 4, wood: 15 }, hours: 6,
+      desc: 'Открывает кузню: кузнец делает медные инструменты и оружие.',
+      reason: 'Медь плавится, но мягкая — нужна ковка'
+    },
+    copperWare: {
+      key: 'copperWare', name: 'Медная посуда', icon: '🏺', era: 0,
+      tier: 4, type: 'upgrade', needs: 'copperForging',
+      cost: { copper: 3, wood: 8 }, hours: 4,
+      desc: 'Кузнец может делать посуду: лимиты еды и воды выше, жители довольны.',
+      reason: 'Жидкое и сыпучее негде хранить'
     }
   };
 
@@ -235,7 +259,7 @@
 
   // ---------- создание ----------
   function baseRes() {
-    return { food: 60, water: 40, wood: 30, stone: 20, hide: 0, clothes: 8, weapons: 0, tools: 0, ore: 0, copper: 0, scrap: 0, dishes: 0 };
+    return { food: 60, water: 40, wood: 30, stone: 20, hide: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, scrap: 0, dishes: 0 };
   }
 
   function makeSettlement(id, name, owner, x, y, opts) {
@@ -251,12 +275,14 @@
       housing: 0,
       happiness: 60,
       res: Object.assign(baseRes(), opts.res || {}),
-      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smelter: 0 }, opts.jobs || {}),
+      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smith: 0, smelter: 0 }, opts.jobs || {}),
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
       insulated: 0,
       smelt: { mastery: 0 },
-      masterMode: 'weapons',
+      tannerMode: 'clothes',
+      masterMode: 'bow',
+      smithMode: 'tools',
       growth: 0,
       hungry: 0,
       aiNext: 0
@@ -266,12 +292,12 @@
   function create(seed) {
     const own = makeSettlement(1, 'Наше племя', 0, 0.42, 0.58, {
       pop: 8,
-      buildings: { dwelling: 2, tanner: 1, workshop: 1, well: 1 },
+      buildings: { dwelling: 2, tanner: 1, workshop: 1 },
       jobs: { food: 2, water: 1, wood: 1, stone: 1, tanner: 1, explore: 1 }
     });
     const other = makeSettlement(2, 'Соседнее племя', 1, 0.68, 0.34, {
       pop: 6,
-      buildings: { dwelling: 2, well: 1 },
+      buildings: { dwelling: 2 },
       jobs: { food: 2, water: 1, wood: 1, stone: 1, explore: 1 }
     });
 
@@ -304,10 +330,16 @@
   function totalPop(st) { return st.pop + st.children.length; }
   function seasonOf(s) { return SEASONS[Math.floor(s.t / CFG.SEASON_HOURS) % 4]; }
   function housingOf(st) { return (st.buildings.dwelling || 0) * BUILDINGS.dwelling.housing; }
-  function effOf(st) { return 0.7 + (st.happiness / 100) * 0.4; }
+  function effOf(st) {
+    const shoes = (st.res.shoes || 0) >= Math.max(1, st.pop) * 0.5 ? 0.05 : 0;
+    return 0.7 + (st.happiness / 100) * 0.4 + shoes;
+  }
   function resCap(st, key) {
     const base = CAPS[key] || 100;
-    return Math.round(base * (1 + 0.5 * (st.buildings.warehouse || 0)));
+    let cap = base * (1 + 0.5 * (st.buildings.warehouse || 0));
+    // посуда хранит еду и воду: +1 к лимиту за штуку
+    if (key === 'food' || key === 'water') cap += Math.min(20, (st.res.dishes || 0));
+    return Math.round(cap);
   }
   function storageCap(st) {
     return { food: resCap(st, 'food'), water: resCap(st, 'water'), wood: resCap(st, 'wood'), stone: resCap(st, 'stone') };
@@ -573,10 +605,11 @@
     if (st.build) return;
     const list = [];
     if (totalPop(st) >= housingOf(st)) list.push('dwelling');
-    if (!(st.buildings.well > 0)) list.push('well');
+    if (!(st.buildings.well > 0) && knows(s, st.owner, 'wellDig')) list.push('well');
     if (!(st.buildings.tanner > 0) && st.res.hide > 0) list.push('tanner');
     if (!(st.buildings.workshop > 0) && knows(s, st.owner, 'bowSpear')) list.push('workshop');
     if (!(st.buildings.smelter > 0) && knows(s, st.owner, 'copperSmelt') && st.res.wood > 30) list.push('smelter');
+    if (!(st.buildings.kuznya > 0) && knows(s, st.owner, 'copperForging') && (st.res.copper || 0) > 6) list.push('kuznya');
     if (st.res.wood > resCap(st, 'wood') * 0.85 && (st.buildings.warehouse || 0) < 2) list.push('warehouse');
     for (const key of list) {
       if (canBuild(s, st.id, key).ok) { startBuild(s, st.id, key); return; }
@@ -620,34 +653,47 @@
       free -= v;
     };
 
-    const foodBase = Math.ceil((eaters * CFG.FOOD_PER_POP) / (3 * eff)) + 1;
+    const foodBase = Math.max(1, Math.ceil((eaters * CFG.FOOD_PER_POP) / (3 * eff)));
     take('food', starving ? free : foodBase);
 
     if (!starving) {
       const waterNeed = Math.max(0, eaters * CFG.WATER_PER_POP - ((st.buildings.well || 0) > 0 ? 4 : 0));
       take('water', Math.ceil(waterNeed / (4 * eff)));
 
+      // разведка: без неё не найти медь и воду, поэтому в приоритете
+      const layer = kn.explore.layer < LAYERS.length ? LAYERS[kn.explore.layer] : null;
+      if (layer && layer.era <= s.era && free >= 1) take('explore', 1);
+
+      // стройматериалы важнее науки: без них племя не растёт
+      if (free >= 1 && st.res.wood < resCap(st, 'wood')) take('wood', Math.min(free, 1));
+      if (free >= 1 && st.res.stone < 60) take('stone', Math.min(free, 1));
+
       // оружие и охота
       if (kn.done.bowSpear && (st.buildings.workshop || 0) > 0 &&
-          st.res.wood > 15 && (st.res.weapons || 0) < 4) take('master', 1);
+          st.res.wood > 15 && (st.res.weapons || 0) < 4 && free >= 1) take('master', 1);
       const armed = Math.floor((st.res.weapons || 0) / 2);
-      if (armed > 0) take('hunt', Math.min(2, armed));
-      if (st.res.hide > 2 && (st.buildings.tanner || 0) > 0) take('tanner', 1);
+      if (armed > 0 && free >= 1) take('hunt', Math.min(2, armed));
+      if (st.res.hide > 2 && (st.buildings.tanner || 0) > 0 && free >= 1) {
+        // кожевник: сначала одежда, потом обувь
+        st.tannerMode = (st.res.clothes || 0) < eaters * 0.6 ? 'clothes' : 'shoes';
+        take('tanner', 1);
+      }
 
       // медь: самородки с поверхности и плавка
       if (free >= 2 && kn.done.nuggets && (st.res.ore || 0) < 20 && kn.deposits && kn.deposits.copper > 0) take('nuggets', 1);
       if (free >= 2 && (st.buildings.smelter || 0) > 0 && (st.res.ore || 0) > 4 && st.res.wood > 8) take('smelter', 1);
-
-      // знания: своё исследование и своя разведка
-      if (free >= 2 && aiResearch(s, st)) take('research', 1);
-      if (free >= 2 && kn.explore.layer < LAYERS.length && LAYERS[kn.explore.layer].era <= s.era) {
-        take('explore', 1);
+      if (free >= 2 && (st.buildings.kuznya || 0) > 0 && (st.res.copper || 0) > 1 && st.res.wood > 5) {
+        st.smithMode = (st.res.weapons || 0) < 6 ? 'weapons' : (st.res.tools || 0) < 6 ? 'tools' : 'dishes';
+        take('smith', 1);
       }
+
+      // знания: своё исследование
+      if (free >= 1 && aiResearch(s, st)) take('research', 1);
 
       aiBuild(s, st);
 
-      if (st.res.wood < resCap(st, 'wood')) take('wood', Math.min(free, 2));
-      if (st.res.stone < resCap(st, 'stone')) take('stone', Math.min(free, 1));
+      if (free >= 1 && st.res.wood < resCap(st, 'wood')) take('wood', Math.min(free, 2));
+      if (free >= 1 && st.res.stone < 60) take('stone', Math.min(free, 1));
     }
 
     // на стройку — хотя бы один свободный
@@ -686,43 +732,67 @@
     const eff = effOf(st) * (known('cleanWater') ? 1.05 : 1);
     const workers = Math.max(1, st.pop);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / workers);
+    const hasTools = (st.res.tools || 0) > 0;
     const J = st.jobs;
+    const woodBonus = hasTools && st.masterMode === 'axe' ? 1.3 : 1;
+    const stoneBonus = hasTools && st.masterMode === 'pick' ? 1.3 : 1;
 
     st.res.food += (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus * dt;
     st.res.water += (J.water || 0) * 4 * eff * dt;
-    st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * dt;
-    st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * dt;
+    st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * woodBonus * dt;
+    st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * stoneBonus * dt;
     if (known('fishing')) st.res.food += (J.water || 0) * 1.2 * eff * (known('netting') ? 2 : 1) * dt;
     if ((st.buildings.well || 0) > 0) st.res.water += 4 * dt;
 
     if ((J.hunt || 0) > 0) {
       const n = Math.min(J.hunt, Math.floor((st.res.weapons || 0) / 2));
       if (n > 0) {
-        st.res.food += n * 1.5 * eff * dt;
-        st.res.hide += n * 0.6 * eff * dt;
+        const foodBonus = st.masterMode === 'bow' ? 1.5 : 1;
+        const hideBonus = st.masterMode === 'spear' ? 1.8 : 1;
+        st.res.food += n * 1.5 * foodBonus * eff * dt;
+        st.res.hide += n * 0.6 * hideBonus * eff * dt;
       }
     }
 
     if ((J.tanner || 0) > 0) {
-      const rate = knows(s, st.owner, 'tanning') ? 0.45 : 0.3;
+      const rate = (known('tanning') ? 0.45 : 0.3) * (hasTools && st.masterMode === 'knife' ? 1.3 : 1);
       const want = (J.tanner || 0) * rate * 2 * dt;
       const used = Math.min(st.res.hide, want);
       st.res.hide -= used;
-      st.res.clothes += used * 0.5;
+      if (st.tannerMode === 'shoes') st.res.shoes += used * 0.5;
+      else st.res.clothes += used * 0.5;
     }
 
     if ((J.master || 0) > 0) {
       const n = J.master;
-      if (st.masterMode === 'tools' && knows(s, st.owner, 'stoneTools')) {
-        const wood = Math.min(st.res.wood, n * 0.5 * dt);
-        const stone = Math.min(st.res.stone, n * 0.4 * dt);
-        st.res.wood -= wood;
-        st.res.stone -= stone;
-        st.res.tools += n * 1.5 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.9 * dt));
+      if (st.masterMode === 'axe' || st.masterMode === 'pick' || st.masterMode === 'knife') {
+        if (known('stoneTools')) {
+          const wood = Math.min(st.res.wood, n * 0.5 * dt);
+          const stone = Math.min(st.res.stone, n * 0.4 * dt);
+          st.res.wood -= wood;
+          st.res.stone -= stone;
+          st.res.tools += n * 1.5 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.9 * dt));
+        }
       } else {
         const wood = Math.min(st.res.wood, n * 0.5 * dt);
         st.res.wood -= wood;
         st.res.weapons += n * 2 * dt * Math.min(1, wood / Math.max(1e-6, n * 0.5 * dt));
+      }
+    }
+
+    if ((J.smith || 0) > 0 && (st.buildings.kuznya || 0) > 0) {
+      const n = J.smith;
+      const copperUse = Math.min(st.res.copper, n * 0.25 * dt);
+      const woodUse = Math.min(st.res.wood, n * 0.1 * dt);
+      st.res.copper -= copperUse;
+      st.res.wood -= woodUse;
+      const ok = copperUse >= n * 0.25 * dt - 1e-9;
+      if (ok && st.smithMode === 'dishes' && known('copperWare')) {
+        st.res.dishes += n * 0.5 * dt;
+      } else if (ok && st.smithMode === 'weapons') {
+        st.res.weapons += n * 0.6 * dt;
+      } else if (ok) {
+        st.res.tools += n * 0.6 * dt;
       }
     }
 
@@ -840,6 +910,8 @@
       target -= 10 * (1 - warm);
     }
     if (known('cleanWater')) target += 4;
+    if ((st.res.shoes || 0) >= totalPop(st) * 0.5) target += 3;
+    target += Math.min(6, (st.res.dishes || 0) * 0.3);
     if ((st.buildings.warehouse || 0) > 0) target += Math.min(10, st.buildings.warehouse * 3);
     target = clamp(target, 0, 100);
     st.happiness += (target - st.happiness) * Math.min(1, dt * 0.5);
@@ -994,6 +1066,9 @@
       dwellings: st.buildings.dwelling || 0,
       build: st.build,
       mastery: st.smelt.mastery,
+      tannerMode: st.tannerMode,
+      masterMode: st.masterMode,
+      smithMode: st.smithMode,
       research: kn.research ? {
         key: kn.research.key,
         name: IDEAS[kn.research.key] ? IDEAS[kn.research.key].name : '',
@@ -1010,7 +1085,7 @@
         food: resCap(st, 'food'), water: resCap(st, 'water'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
         ore: resCap(st, 'ore'), copper: resCap(st, 'copper'),
-        hide: resCap(st, 'hide'), clothes: resCap(st, 'clothes'),
+        hide: resCap(st, 'hide'), clothes: resCap(st, 'clothes'), shoes: resCap(st, 'shoes'),
         weapons: resCap(st, 'weapons'), tools: resCap(st, 'tools'),
         dishes: resCap(st, 'dishes'), scrap: resCap(st, 'scrap')
       }
@@ -1068,6 +1143,11 @@
       st.buildings = st.buildings || {};
       delete st.buildings.mine;
       st.smelt = st.smelt || { mastery: 0 };
+      st.tannerMode = st.tannerMode || 'clothes';
+      st.masterMode = st.masterMode || 'bow';
+      st.smithMode = st.smithMode || 'tools';
+      if (st.masterMode === 'weapons') st.masterMode = 'bow';
+      if (st.masterMode === 'tools') st.masterMode = 'axe';
       st.children = st.children || [];
       st.insulated = Math.min(st.insulated || 0, st.buildings.dwelling || 0);
       st.housing = housingOf(st);
