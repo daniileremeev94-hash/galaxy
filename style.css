@@ -1262,6 +1262,14 @@ td.bad { color: var(--bad); }
 
 .tr-tree-cta { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .tr-tree-open { flex: 0 0 auto; }
+.tr-hintline { margin-top: 6px; font-size: 10.5px; color: var(--accent); min-height: 14px; }
+.tr-caravan {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(120, 170, 255, 0.1);
+}
+.tr-caravan-offers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tr-caravan-offers .tr-btn { font-size: 10px; padding: 3px 8px; }
 .tr-insulate {
   display: flex;
   align-items: center;

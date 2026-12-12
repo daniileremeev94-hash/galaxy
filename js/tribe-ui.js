@@ -147,7 +147,12 @@
       const v = st.res[k] || 0;
       const rate = k === 'food' ? sn.foodRate : k === 'water' ? sn.waterRate : null;
       const cap = sn.caps[k];
-      const show = v >= 0.05 || rate != null;
+      const kn = T.myKnowledge(state);
+      let hidden = false;
+      if ((k === 'ore' || k === 'copper') && v <= 0 && !kn.found.copper) hidden = true;
+      if (k === 'coins' && v <= 0 && !T.knows(state, 0, 'coins')) hidden = true;
+      if ((k === 'fcoins' || k === 'scrap' || k === 'dishes') && v <= 0) hidden = true;
+      const show = !hidden;
       let tip = '';
       if (k === 'water') {
         tip = ' title="Работы: +' + sn.waterFromJobs + '/ч (по ' + sn.waterPerWorker +
@@ -199,8 +204,18 @@
       '<button class="tr-tab' + (rightTab === 'build' ? ' on' : '') + '" data-rtab="build" id="tabBuild">🏗 Стройка' +
       (st.build ? ' · ' + Math.round(st.build.progress * 100) + '%' : '') + '</button>' +
       '</div>';
+    if (state.caravan) html += caravanBlock();
     html += rightTab === 'build' ? renderBuildTab(st) : renderJobsTab(st);
     box.innerHTML = html;
+  }
+
+  function caravanBlock() {
+    const s = state;
+    return '<div class="tr-card tr-caravan"><div class="tr-row"><span>🛖 Караван инопланетян</span>' +
+      '<b id="caravanLeft">' + Math.max(0, Math.ceil(s.caravan.until - s.t)) + ' ч</b></div>' +
+      '<div class="tr-caravan-offers">' +
+      T.CARAVAN_OFFERS.map((o, i) => '<button class="tr-btn" data-caravan="' + i + '">' + o.label + '</button>').join('') +
+      '</div></div>';
   }
 
   function renderJobsTab(st) {
@@ -343,10 +358,11 @@
           '</div>';
       }
       const fchk = T.canFound(s, st.id);
+      const foundedCount = T.settlements(s).filter(x => x.owner === 0 && x.managed).length;
       html += '<div class="tr-insulate tr-found">' +
         '<div class="tr-build-main">' +
-        '<div class="tr-build-name">🏕 Основать поселение</div>' +
-        '<div class="small muted">Нужно 6 жителей и жильё, заполненное на 75%</div>' +
+        '<div class="tr-build-name">🏕 Основать поселение · ' + foundedCount + ' / ' + T.CFG.MAX_FOUNDED + '</div>' +
+        '<div class="small muted">Изучите «Расселение», нужно 6 жителей и жильё на 75%</div>' +
         (fchk.ok ? '' : '<div class="tr-lock">' + esc(fchk.why) + '</div>') +
         '</div>' +
         '<button class="tr-btn" data-found="1"' + (fchk.ok ? '' : ' disabled title="' + esc(fchk.why) + '"') + '>+</button>' +
@@ -580,6 +596,39 @@
     svg.innerHTML = paths;
   }
 
+  // ---------- подсказка «что дальше» ----------
+  function nextHint(s) {
+    const kn = T.myKnowledge(s);
+    const st = T.capital(s);
+    if (!st) return '';
+    if (!(st.buildings.well > 0) && kn.done.wellDig && T.canBuild(s, st.id, 'well').ok) {
+      return 'Совет: постройте колодец — водовозы будут приносить больше воды.';
+    }
+    if (T.canFound(s, st.id).ok) {
+      return 'Совет: жильё заполнено — можно основать новое поселение.';
+    }
+    if (!kn.done.coins && kn.done.copperForging && (st.res.copper || 0) >= 1) {
+      return 'Совет: изучите «Монеты» — кузнец начнёт чеканить плату жителям.';
+    }
+    if (!kn.done.copperForging && kn.done.copperSmelt && (st.res.copper || 0) >= 1) {
+      return 'Совет: изучите «Ковку меди» — откроется кузня.';
+    }
+    if (kn.done.nuggets && (st.res.ore || 0) > 0 && !kn.done.copperSmelt) {
+      return 'Совет: самородки есть — изучите «Плавку меди».';
+    }
+    if (!kn.done.settle && totalHomes(st) >= 8) {
+      return 'Совет: изучите «Расселение», чтобы основывать новые поселения.';
+    }
+    if (!kn.done.storage && (st.res.wood || 0) > 20) {
+      return 'Совет: изучите «Склад» — лимиты запасов вырастут.';
+    }
+    return '';
+  }
+
+  function totalHomes(st) {
+    return st.buildings ? (st.buildings.dwelling || 0) : 0;
+  }
+
   // ---------- нижняя панель: исследования и хроника ----------
   function researchStalled(s) {
     const kn = T.myKnowledge(s);
@@ -639,6 +688,8 @@
       (kn.research ? 'идёт работа' : (avail.length ? 'доступно идей: ' + avail.length : 'новых идей нет')) +
       '</span></div>';
 
+    html += '<div class="tr-hintline" id="nextHint">' + esc(nextHint(s)) + '</div>';
+
     html += '</div>';
 
     html += '<div class="tr-card tr-chronicle"><h3>Хроника</h3>' +
@@ -691,7 +742,7 @@
     if (sn.copper) {
       setText('depositInfo', sn.deposits.copper > 0
         ? '🪙 Самородки меди: ' + sn.deposits.copper
-        : '🪙 Самородки меди выработаны.');
+        : '🪙 Запас выработан — река приносит крупинки медленно.');
     } else {
       setText('depositInfo', '🪙 Медь ещё не найдена.');
     }
@@ -804,6 +855,8 @@
       if (rse) rse.className = 'tr-status ' + rst.cls;
     }
     setText('researchersN', sn.researchers);
+    if (s.caravan) setText('caravanLeft', Math.max(0, Math.ceil(s.caravan.until - s.t)) + ' ч');
+    setText('nextHint', nextHint(s));
     updateLayer();
 
     // структурные изменения
@@ -814,6 +867,7 @@
     const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
       st ? JSON.stringify(st.buildings) : '-', st && st.owner === 0 ? st.masterMode : '-',
       st && st.owner === 0 ? st.tannerMode + st.smithMode : '-',
+      s.caravan ? Math.ceil(s.caravan.until - s.t) : '-',
       Object.keys(st ? T.knowledgeOf(s, st.owner).done : kn.done).sort().join(','), st ? st.pop : '-',
       st && st.smelt.mastery >= 1 ? 1 : 0, st ? (st.insulated || 0) : '-'];
     if (st && (st.owner !== 0 || st.managed)) {
@@ -829,6 +883,7 @@
 
     const bSig = [selectedId, kn.research ? kn.research.key : '-', Object.keys(kn.done).sort().join(','),
       kn.explore.layer, kn.found.copper ? 1 : 0, hideSum(s),
+      s.caravan ? 'c' + Math.ceil(s.caravan.until - s.t) : '-',
       Object.keys(T.IDEAS).filter(k => T.ideaLocked(s, k, 0)).join(',')].join('|');
     if (bSig !== bottomSig) { bottomSig = bSig; renderBottom(); }
 
@@ -927,6 +982,13 @@
         const r = T.trade(state, 2, p[1], Number(p[2]), p[0]);
         if (!r.ok) toast(r.why);
         else { rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
+        return;
+      }
+      const carIdx = t.getAttribute('data-caravan');
+      if (carIdx != null) {
+        const r = T.caravanTrade(state, Number(carIdx));
+        if (!r.ok) toast(r.why);
+        else { leftSig = ''; renderLeft(); bottomSig = ''; renderBottom(); updateLive(); }
         return;
       }
       const scout = t.getAttribute('data-scout');

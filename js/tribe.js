@@ -16,6 +16,8 @@
     SEASON_HOURS: 24,
     MAX_POP: 48,
     MAX_HOUSES: 12,
+    MAX_FOUNDED: 2,
+    CARAVAN_HOURS: 36,
     MATURE_HOURS: 48,
     BUILD_BASE: 6,
     BUILD_PENALTY: 0.15,
@@ -184,6 +186,13 @@
       desc: 'Кузнец может делать посуду: лимиты еды и воды выше, жители довольны.',
       reason: 'Жидкое и сыпучее негде хранить'
     },
+    settle: {
+      key: 'settle', name: 'Расселение', icon: '🏕', era: 0,
+      tier: 2, type: 'build',
+      cost: { wood: 20, stone: 15 }, hours: 6,
+      desc: 'Позволяет основать новое поселение, когда старое заполнено. Всего можно основать два.',
+      reason: 'Племя растёт, в одном поселении тесно'
+    },
     coins: {
       key: 'coins', name: 'Монеты', icon: '💰', era: 0,
       tier: 5, type: 'upgrade', needs: 'copperForging',
@@ -214,11 +223,14 @@
   const r1 = v => Math.round(v * 100) / 100;
 
   // Изделия считаем целыми: дробные остатки копятся в буфере поселения.
+  // Сверх лимита склада не производим — иначе предметы «пропадали» бы.
   function addWhole(st, key, amount) {
+    const cap = resCap(st, key);
+    const room = Math.max(0, cap - (st.res[key] || 0));
     const raw = (st.prod && st.prod[key] ? st.prod[key] : 0) + amount;
-    const whole = Math.floor(raw + 1e-9);
+    const whole = Math.min(Math.floor(raw + 1e-9), room);
     if (!st.prod) st.prod = {};
-    st.prod[key] = raw - whole;
+    st.prod[key] = Math.min(5, raw - whole);
     if (whole > 0) st.res[key] = (st.res[key] || 0) + whole;
     return whole;
   }
@@ -822,7 +834,12 @@
     if (!st) return { ok: false, why: 'Нет поселения' };
     if (st.owner !== 0) return { ok: false, why: 'Это чужое племя' };
     if (st.managed) return { ok: false, why: 'Этим поселением управляет ИИ' };
-    if (settlements(s).length >= 6) return { ok: false, why: 'На планете уже 6 поселений' };
+    if (!knows(s, 0, 'settle')) return { ok: false, why: 'Сначала изучите «Расселение»' };
+    const founded = settlements(s).filter(x => x.owner === 0 && x.managed).length;
+    if (founded >= CFG.MAX_FOUNDED) {
+      return { ok: false, why: 'Основано уже ' + founded + ' из ' + CFG.MAX_FOUNDED + ' поселений' };
+    }
+    if (settlements(s).length >= 8) return { ok: false, why: 'На планете уже 8 поселений' };
     if (st.pop < 6) return { ok: false, why: 'Нужно хотя бы 6 жителей' };
     const fill = housingOf(st) > 0 ? totalPop(st) / housingOf(st) : 0;
     if (fill < 0.75) return { ok: false, why: 'Сначала заполните жильё на 75%' };
@@ -853,6 +870,41 @@
     return { ok: true, id: id };
   }
 
+  // ---------- караван: торговля с инопланетянами ----------
+  const CARAVAN_OFFERS = [
+    { give: { wood: 20 }, take: { copper: 3 }, label: '20 🌲 → 3 🟠' },
+    { give: { food: 20 }, take: { ore: 2 }, label: '20 🍖 → 2 🪙' },
+    { give: { stone: 10 }, take: { leather: 2 }, label: '10 ⛰ → 2 🟤' },
+    { give: { copper: 6 }, take: { coins: 12 }, label: '6 🟠 → 12 💰' }
+  ];
+
+  function tickCaravan(s, dt) {
+    if (s.nextCaravan == null) s.nextCaravan = 20;
+    if (s.caravan && s.t >= s.caravan.until) s.caravan = null;
+    s.nextCaravan -= dt;
+    if (s.nextCaravan > 0 || s.caravan) return;
+    s.nextCaravan = CFG.CARAVAN_HOURS;
+    s.caravan = { until: s.t + 18, offers: CARAVAN_OFFERS.map((o, i) => ({ id: i })) };
+    log(s, 'К планете прибыл торговый караван.', 'event');
+  }
+
+  function caravanTrade(s, idx) {
+    if (!s.caravan) return { ok: false, why: 'Каравана нет' };
+    const off = CARAVAN_OFFERS[idx];
+    if (!off) return { ok: false, why: 'Нет такого предложения' };
+    const st = capital(s);
+    for (const k in off.give) {
+      if ((st.res[k] || 0) < off.give[k]) return { ok: false, why: 'Не хватает: ' + RES[k].name };
+    }
+    for (const k in off.take) {
+      if ((st.res[k] || 0) + off.take[k] > resCap(st, k)) return { ok: false, why: 'Склад полон' };
+    }
+    for (const k in off.give) st.res[k] -= off.give[k];
+    for (const k in off.take) st.res[k] = (st.res[k] || 0) + off.take[k];
+    log(s, 'Караван: обменяли ' + off.label, 'trade');
+    return { ok: true };
+  }
+
   function step(s, dt) {    s.t += dt;
     s.day = Math.floor(s.t / CFG.DAY_HOURS) + 1;
     s.season = Math.floor(s.t / CFG.SEASON_HOURS) % 4;
@@ -867,6 +919,7 @@
     tickResearch(s, dt);
     tickExplore(s, dt);
     tickScout(s, dt);
+    tickCaravan(s, dt);
     tickEvents(s, dt);
   }
 
@@ -988,10 +1041,14 @@
     if ((J.nuggets || 0) > 0) {
       const kn = knowledgeOf(s, st.owner);
       const dep = kn.deposits ? (kn.deposits.copper || 0) : 0;
+      const n = J.nuggets || 0;
       if (dep > 0) {
-        const take = Math.min(dep, (J.nuggets || 0) * 1.2 * eff * dt);
+        const take = Math.min(dep, n * 1.2 * eff * dt);
         kn.deposits.copper -= take;
         st.res.ore += take;
+      } else {
+        // река приносит крупинки: медленно, но тупика нет
+        st.res.ore += n * 0.15 * eff * dt;
       }
     }
 
@@ -1335,6 +1392,9 @@
     s.rndState = raw.rndState || s.rndState;
     s.chronicle = raw.chronicle || [];
     s.nextEvent = raw.nextEvent != null ? raw.nextEvent : 9;
+    s.caravan = raw.caravan || null;
+    s.nextCaravan = raw.nextCaravan != null ? raw.nextCaravan : 20;
+    s.scout = raw.scout || null;
     s.planet = raw.planet;
     for (const st of s.planet.settlements) {
       st.res = Object.assign(baseRes(), st.res || {});
@@ -1382,7 +1442,7 @@
     create, tick, snapshot, settlementSnapshot, serialize, deserialize,
     settlements, settlement, capital, capitalOf,
     knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,
-    startScout, stopScout, canFound, found,
+    startScout, stopScout, canFound, found, caravanTrade, CARAVAN_OFFERS,
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,
     canInsulate, insulate, INSULATE_COST,

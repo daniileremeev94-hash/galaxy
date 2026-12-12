@@ -316,6 +316,8 @@ assert.ok(trMe.res.fcoins < 10, 'чужие монеты потрачены');
 const nw = T.create('new-settle');
 const nwOwn = own(nw);
 nwOwn.pop = 8;
+assert.equal(T.canFound(nw, 1).ok, false, 'без «Расселения» поселение не основать');
+T.myKnowledge(nw).done.settle = true;
 assert.ok(T.canFound(nw, 1).ok, 'при заполненном жилье можно основать поселение');
 const founded = T.found(nw, 1);
 assert.ok(founded.ok, 'поселение основано');
@@ -324,12 +326,47 @@ assert.ok(ns, 'новое поселение на планете');
 assert.equal(ns.managed, true, 'новым поселением управляет ИИ');
 assert.equal(ns.owner, 0, 'поселение наше');
 assert.equal(ns.smelt.mastery, 0, 'плавка в новом поселении не освоена');
-assert.equal(T.knows(nw, 0, 'stoneTools'), T.knows(nw, 0, 'stoneTools'), 'знания общие с игроком');
 T.tick(nw, 24);
 assert.ok(T.assignedWorkers(ns) > 0, 'ИИ назначил работы в новом поселении');
 ns.vector = 'build';
 T.tick(nw, 4);
 assert.ok((ns.jobs.wood || 0) + (ns.jobs.stone || 0) > 0, 'вектор «Стройка» влияет на работы');
+
+// 13g2. Всего можно основать только два поселения
+nwOwn.pop = 8;
+nwOwn.buildings.dwelling = 2;
+const second = T.found(nw, 1);
+assert.ok(second.ok, 'второе поселение основано');
+nwOwn.pop = 8;
+nwOwn.buildings.dwelling = 2;
+assert.equal(T.canFound(nw, 1).ok, false, 'третье поселение основать нельзя');
+assert.ok(T.canFound(nw, 1).why.indexOf('2 из 2') >= 0, 'видно лимит поселений');
+
+// 13h. Караван: инопланетная торговля снимает тупик по меди
+const car = T.create('caravan');
+car.nextCaravan = 0;
+T.tick(car, 1);
+assert.ok(car.caravan, 'караван прибыл');
+const carSt = own(car);
+carSt.res.wood = 40;
+const carOk = T.caravanTrade(car, 0);
+assert.ok(carOk.ok, 'обмен с караваном прошёл');
+assert.ok((carSt.res.copper || 0) > 0, 'караван дал медь');
+
+// 13i. Изделия не теряются, когда склад полон
+const noLoss = T.create('no-loss');
+const nlSt = own(noLoss);
+nlSt.res.tools = T.resCap(nlSt, 'tools');
+nlSt.prod = {};
+T.myKnowledge(noLoss).done.stoneTools = true;
+nlSt.masterMode = 'axe';
+nlSt.jobs.master = 1;
+nlSt.res.wood = 40;
+T.normalizeJobs(noLoss, nlSt);
+const capTools = T.resCap(nlSt, 'tools');
+T.tick(noLoss, 3);
+assert.ok(nlSt.res.tools <= capTools, 'инструменты не выше лимита');
+assert.ok(nlSt.prod.tools > 0, 'излишек сохранён в буфере, а не потерян');
 
 // 13h. Разведчики подсматривают технологии соседа
 const sp = T.create('scout');
