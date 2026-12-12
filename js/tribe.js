@@ -107,11 +107,11 @@
       reason: 'Без инструментов добыча медленная'
     },
     bowSpear: {
-      key: 'bowSpear', name: 'Лук и копьё', icon: '🏹', era: 0,
+      key: 'bowSpear', name: 'Лук', icon: '🏹', era: 0,
       tier: 0, type: 'work',
       cost: { wood: 12, stone: 4 }, hours: 5,
-      desc: 'Позволяет вооружать охотников.',
-      reason: 'Охота без оружия невозможна'
+      desc: 'Открывает лук у мастера: с луком охота даёт больше мяса. Копьё доступно сразу.',
+      reason: 'Копьё бьёт близко, нужен дальний бой'
     },
     tanning: {
       key: 'tanning', name: 'Дубление кожи', icon: '🧵', era: 0,
@@ -355,7 +355,7 @@
       marketT: 0,
       smelt: { mastery: 0 },
       tannerMode: 'hide',
-      masterMode: 'bow',
+      masterMode: 'spear',
       smithMode: 'tools',
       prod: {},            // буфер дробных единиц изделий
       managed: false,      // ИИ управляет поселением (чужие или основанное)
@@ -395,6 +395,7 @@
       era: 0,
       knowledge: {},
       relations: {},
+      aiStyles: { 1: 'hunter', 2: 'farmer', 3: 'builder', 4: 'scholar', 5: 'trader' },
       chronicle: [],
       nextEvent: 9,
       planet: {
@@ -469,7 +470,7 @@
     const buildUse = st.build ? (st.build.workers || 0) : 0;
     const freeFor = Math.max(0, st.pop - others - buildUse);
     if (def.fixed !== Infinity) return Math.min(def.fixed, freeFor);
-    if (def.armed) return Math.min(freeFor, Math.floor((st.res.weapons || 0) / 2));
+    if (def.armed) return freeFor;
     return freeFor;
   }
 
@@ -753,7 +754,8 @@
     };
 
     const foodBase = Math.max(1, Math.ceil((eaters * CFG.FOOD_PER_POP) / (3 * eff)));
-    take('food', starving ? free : foodBase);
+    const style = (s.aiStyles && s.aiStyles[st.owner]) || 'farmer';
+    take('food', starving ? free : Math.max(1, foodBase + (style === 'farmer' ? 1 : style === 'hunter' || style === 'scholar' ? -1 : 0)));
 
     if (!starving) {
       const waterNeed = eaters * CFG.WATER_PER_POP;
@@ -794,6 +796,20 @@
 
       aiBuild(s, st);
 
+      // характер племени
+      if (style === 'hunter' && free >= 1) {
+        if ((st.res.weapons || 0) >= 2) take('hunt', 1);
+        else if ((st.buildings.workshop || 0) > 0 && st.res.wood > 10) take('master', 1);
+      } else if (style === 'builder' && free >= 1) {
+        take('wood', 1);
+        if (free >= 1) take('stone', 1);
+      } else if (style === 'scholar' && free >= 1) {
+        if (aiResearch(s, st)) take('research', 1);
+      } else if (style === 'trader' && free >= 1) {
+        if ((st.buildings.kuznya || 0) > 0 && (st.res.copper || 0) > 1) take('smith', 1);
+        else if ((st.buildings.smelter || 0) > 0 && (st.res.ore || 0) > 2) take('smelter', 1);
+      }
+
       // вектор развития, заданный игроком
       if (st.vector === 'food' && free > 0) take('food', free);
       if (st.vector === 'build' && free > 0) {
@@ -827,6 +843,34 @@
   }
 
   // dir: 'sell' — мы отдаём ресурс, получаем чужие монеты; 'buy' — наоборот
+  // что соседу нужно и что у него лишнее
+  function tradeOffers(s, sid) {
+    const st = settlement(s, sid);
+    if (!st) return { wants: [], sells: [] };
+    const me = capital(s);
+    const keys = ['plants', 'meat', 'water', 'wood', 'stone', 'salt', 'hide', 'leather', 'copper'];
+    const wants = [];
+    const sells = [];
+    for (const k of keys) {
+      if (!RES[k]) continue;
+      const cap = resCap(st, k);
+      const have = st.res[k] || 0;
+      const price = TRADE_PRICE[k] || 2;
+      if (have < cap * 0.3 && (st.res.coins || 0) > 0) {
+        const qty = Math.min(10, Math.ceil((cap * 0.3 - have) / Math.max(1, price)));
+        if (qty > 0 && (me.res[k] || 0) >= qty) {
+          wants.push({ key: k, qty: qty, price: qty * price, name: RES[k].name, icon: RES[k].icon });
+        }
+      } else if (have > cap * 0.7) {
+        const qty = Math.min(10, Math.floor(have - cap * 0.6));
+        if (qty > 0 && (me.res.fcoins || 0) >= qty * price) {
+          sells.push({ key: k, qty: qty, price: qty * price, name: RES[k].name, icon: RES[k].icon });
+        }
+      }
+    }
+    return { wants: wants.slice(0, 3), sells: sells.slice(0, 3) };
+  }
+
   function trade(s, sid, key, amount, dir) {
     if (!tradeAllowed(s)) return { ok: false, why: 'Нужны монеты у обоих племён' };
     const st = settlement(s, sid);
@@ -1034,6 +1078,8 @@
     const waterPerWorker = (st.buildings.well || 0) > 0 ? 6 : 4;
 
     st.res.plants += (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus * dt;
+    // собирательство даёт и немного живности: яйца, мелкая дичь
+    st.res.meat += (J.food || 0) * 0.35 * eff * (winter ? 0.5 : 1) * dt;
     st.res.water += (J.water || 0) * waterPerWorker * eff * dt;
     st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * woodBonus * dt;
     st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * stoneBonus * dt;
@@ -1047,12 +1093,19 @@
     }
 
     if ((J.hunt || 0) > 0) {
-      const n = Math.min(J.hunt, Math.floor((st.res.weapons || 0) / 2));
-      if (n > 0) {
-        const foodBonus = st.masterMode === 'bow' ? 1.5 : 1;
-        const hideBonus = st.masterMode === 'spear' ? 1.8 : 1;
-        st.res.meat += n * 1.5 * foodBonus * eff * dt;
-        st.res.hide += n * 0.6 * hideBonus * eff * dt;
+      const total = J.hunt || 0;
+      const armed = Math.min(total, Math.floor((st.res.weapons || 0) / 2));
+      const unarmed = Math.max(0, total - armed);
+      const foodBonus = st.masterMode === 'bow' ? 1.5 : 1;
+      const hideBonus = st.masterMode === 'spear' ? 1.8 : 1;
+      if (armed > 0) {
+        st.res.meat += armed * 1.5 * foodBonus * eff * dt;
+        st.res.hide += armed * 0.6 * hideBonus * eff * dt;
+      }
+      if (unarmed > 0) {
+        // руками и палкой — слабо, но охота доступна сразу
+        st.res.meat += unarmed * 0.5 * eff * dt;
+        st.res.hide += unarmed * 0.2 * eff * dt;
       }
     }
 
@@ -1075,13 +1128,11 @@
     if ((J.master || 0) > 0) {
       const n = J.master;
       if (st.masterMode === 'axe' || st.masterMode === 'pick' || st.masterMode === 'knife') {
-        if (known('stoneTools')) {
-          const wood = Math.min(st.res.wood, n * 0.5 * dt);
-          const stone = Math.min(st.res.stone, n * 0.4 * dt);
-          st.res.wood -= wood;
-          st.res.stone -= stone;
-          addWhole(st, 'tools', n * 0.6 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.9 * dt)));
-        }
+        const wood = Math.min(st.res.wood, n * 0.5 * dt);
+        const stone = Math.min(st.res.stone, n * 0.4 * dt);
+        st.res.wood -= wood;
+        st.res.stone -= stone;
+        addWhole(st, 'tools', n * 0.6 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.9 * dt)) * (known('stoneTools') ? 1.3 : 1));
       } else {
         const wood = Math.min(st.res.wood, n * 0.5 * dt);
         st.res.wood -= wood;
@@ -1390,6 +1441,7 @@
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / Math.max(1, st.pop));
     const plantsRate = (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus;
     const meatRate = Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * 1.5 * eff * (st.masterMode === 'bow' ? 1.5 : 1)
+      + (J.food || 0) * 0.35 * eff
       + (kn.done.fishing ? (J.water || 0) * 1.0 * eff * (kn.done.netting ? 2 : 1) : 0);
     const foodUse = totalPop(st) * CFG.FOOD_PER_POP;
     const waterPerWorker = (st.buildings.well || 0) > 0 ? 6 : 4;
@@ -1423,6 +1475,7 @@
       dwellings: st.buildings.dwelling || 0,
       bought: st.bought || { clothes: 0, shoes: 0 },
       managed: !!st.managed,
+      aiStyle: (s.aiStyles && s.aiStyles[st.owner]) || '',
       vector: st.vector || 'balanced',
       build: st.build,
       mastery: st.smelt.mastery,
@@ -1500,6 +1553,7 @@
     s.chronicle = raw.chronicle || [];
     s.nextEvent = raw.nextEvent != null ? raw.nextEvent : 9;
     s.scout = raw.scout || null;
+    s.aiStyles = raw.aiStyles || { 1: 'hunter', 2: 'farmer', 3: 'builder', 4: 'scholar', 5: 'trader' };
     s.relations = raw.relations || {};
     if (!s.relations[0]) {
       s.relations = {};
@@ -1524,8 +1578,9 @@
       st.prod = st.prod || {};
       st.managed = !!st.managed;
       st.vector = st.vector || 'balanced';
-      if (st.masterMode === 'weapons') st.masterMode = 'bow';
+      if (st.masterMode === 'weapons') st.masterMode = 'spear';
       if (st.masterMode === 'tools') st.masterMode = 'axe';
+      if (st.masterMode === 'bow' && !knows(s, 0, 'bowSpear')) st.masterMode = 'spear';
       st.children = st.children || [];
       st.insulated = Math.min(st.insulated || 0, st.buildings.dwelling || 0);
       st.housing = housingOf(st);
@@ -1562,7 +1617,7 @@
     canBuild, startBuild, setBuildWorkers, buildHours,
     canInsulate, insulate, INSULATE_COST,
     ideaVisible, ideaLocked, ideaKnown, availableIdeas, ideaState, canResearch, startResearch,
-    tradeAllowed, trade, TRADE_PRICE,
+    tradeAllowed, trade, TRADE_PRICE, tradeOffers,
     totalPop, housingOf, seasonOf, timeLabel, effOf, resCap, storageCap,
     rand, log
   };

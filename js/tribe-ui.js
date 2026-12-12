@@ -143,38 +143,51 @@
       '<div class="tr-row"><span>Эффективность</span><b id="selEff">' + sn.eff + '%</b></div>' +
       '</div>';
 
+    const groups = [
+      { name: 'Еда', keys: ['plants', 'meat', 'water', 'salt'] },
+      { name: 'Материалы', keys: ['wood', 'stone', 'hide', 'leather'] },
+      { name: 'Снаряжение', keys: ['clothes', 'shoes', 'weapons', 'tools'] },
+      { name: 'Металл и деньги', keys: ['ore', 'copper', 'coins', 'fcoins', 'dishes', 'scrap'] }
+    ];
     html += '<div class="tr-card"><h3>Ресурсы</h3>';
-    for (const k in T.RES) {
-      const def = T.RES[k];
-      const v = st.res[k] || 0;
-      const rate = k === 'plants' ? sn.plantsRate : k === 'meat' ? sn.meatRate
-        : k === 'salt' ? sn.saltRate : k === 'water' ? sn.waterRate : null;
-      const cap = sn.caps[k];
-      const kn = T.myKnowledge(state);
-      let hidden = false;
-      if ((k === 'ore' || k === 'copper') && v <= 0 && !kn.found.copper) hidden = true;
-      if (k === 'coins' && v <= 0 && !T.knows(state, 0, 'coins')) hidden = true;
-      if ((k === 'fcoins' || k === 'scrap' || k === 'dishes' || k === 'salt') && v <= 0 && !rate) hidden = true;
-      const show = !hidden;
-      let tip = '';
-      if (k === 'water') {
-        tip = ' title="Работы: +' + sn.waterFromJobs + '/ч (по ' + sn.waterPerWorker +
-          '/ч с человека), жители пьют: −' + sn.waterUse + '/ч"';
-      } else if (k === 'plants') {
-        tip = ' title="Собирательство минус еда жителей"';
-      } else if (k === 'meat') {
-        tip = ' title="Охота и рыболовство минус еда жителей"';
-      } else if (k === 'salt') {
-        tip = ' title="Соль тратится понемногу, даёт счастье и ценится в торговле"';
+    for (const grp of groups) {
+      let rows = '';
+      for (const k of grp.keys) {
+        const def = T.RES[k];
+        if (!def) continue;
+        const v = st.res[k] || 0;
+        const rate = k === 'plants' ? sn.plantsRate : k === 'meat' ? sn.meatRate
+          : k === 'salt' ? sn.saltRate : k === 'water' ? sn.waterRate : null;
+        const cap = sn.caps[k];
+        const kn = T.myKnowledge(state);
+        let hidden = false;
+        if ((k === 'ore' || k === 'copper') && v <= 0 && !kn.found.copper) hidden = true;
+        if (k === 'coins' && v <= 0 && !T.knows(state, 0, 'coins')) hidden = true;
+        if ((k === 'fcoins' || k === 'scrap' || k === 'dishes' || k === 'salt') && v <= 0 && !rate) hidden = true;
+        if (hidden) continue;
+        let tip = '';
+        if (k === 'water') {
+          tip = ' title="Работы: +' + sn.waterFromJobs + '/ч (по ' + sn.waterPerWorker +
+            '/ч с человека), жители пьют: −' + sn.waterUse + '/ч"';
+        } else if (k === 'plants') {
+          tip = ' title="Собирательство минус еда жителей"';
+        } else if (k === 'meat') {
+          tip = ' title="Охота и рыболовство минус еда жителей"';
+        } else if (k === 'salt') {
+          tip = ' title="Соль тратится понемногу, даёт счастье и ценится в торговле"';
+        }
+        const rateStr = rate != null
+          ? '<span class="tr-rate ' + (rate >= 0 ? 'pos' : 'neg') + '" id="rate-' + k + '"' + tip + '>' +
+            (rate >= 0 ? '+' : '') + rate.toFixed(1) + '/ч</span>'
+          : '';
+        const capStr = cap != null ? '<span class="tr-cap">/' + cap + '</span>' : '';
+        rows += '<div class="tr-res" id="res-row-' + k + '">' +
+          '<span>' + def.icon + ' ' + def.name + '</span>' +
+          '<span><b id="res-' + k + '">' + fmtRes(v) + '</b>' + capStr + rateStr + '</span></div>';
       }
-      const rateStr = rate != null
-        ? '<span class="tr-rate ' + (rate >= 0 ? 'pos' : 'neg') + '" id="rate-' + k + '"' + tip + '>' +
-          (rate >= 0 ? '+' : '') + rate.toFixed(1) + '/ч</span>'
-        : '';
-      const capStr = cap != null ? '<span class="tr-cap">/' + cap + '</span>' : '';
-      html += '<div class="tr-res" id="res-row-' + k + '"' + (show ? '' : ' style="display:none"') + '>' +
-        '<span>' + def.icon + ' ' + def.name + '</span>' +
-        '<span><b id="res-' + k + '">' + fmtRes(v) + '</b>' + capStr + rateStr + '</span></div>';
+      if (rows) {
+        html += '<div class="tr-res-group"><span>' + grp.name + '</span></div>' + rows;
+      }
     }
     html += '</div>';
 
@@ -230,7 +243,7 @@
       if (j.building && !(st.buildings[j.building] > 0)) continue;
       const n = st.jobs[j.key] || 0;
       const cap = T.jobCap(s, st, j.key);
-      const locked = j.key === 'hunt' && !T.knows(s, 0, 'bowSpear');
+      const locked = false;
       const info = jobInfo(s, st, j.key);
       html += '<div class="tr-job' + (locked ? ' locked' : '') + '" title="' + esc(info) + '">' +
         '<span class="tr-job-name">' + j.icon + ' ' + j.name + (locked ? ' 🔒' : '') + '</span>' +
@@ -252,19 +265,17 @@
     }
 
     if ((st.buildings.workshop || 0) > 0) {
-      const canTools = T.knows(s, 0, 'stoneTools');
+      const canBow = T.knows(s, 0, 'bowSpear');
       html += '<div class="tr-craft">' +
         '<div class="tr-craft-top"><span>🛠 Мастерская</span><b>' + (st.jobs.master || 0) + '</b></div>' +
         '<div class="tr-modes">' +
-        '<button class="tr-mode' + (st.masterMode === 'bow' ? ' on' : '') + '" data-mode="bow" title="Лук: охота даёт +50% еды">Лук</button>' +
-        '<button class="tr-mode' + (st.masterMode === 'spear' ? ' on' : '') + '" data-mode="spear" title="Копьё: охота даёт +80% кожи">Копьё</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'spear' ? ' on' : '') + '" data-mode="spear" title="Копьё: охота даёт больше кожи">Копьё</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'bow' ? ' on' : '') + '" data-mode="bow"' +
+        (canBow ? ' title="Лук: охота даёт +50% мяса"' : ' disabled title="Сначала изучите лук"') + '>Лук</button>' +
         '</div><div class="tr-modes">' +
-        '<button class="tr-mode' + (st.masterMode === 'axe' ? ' on' : '') + '" data-mode="axe"' +
-        (canTools ? ' title="Топор: +30% дерева"' : ' disabled title="Сначала изучите каменные инструменты"') + '>Топор</button>' +
-        '<button class="tr-mode' + (st.masterMode === 'pick' ? ' on' : '') + '" data-mode="pick"' +
-        (canTools ? ' title="Кирка: +30% камня"' : ' disabled') + '>Кирка</button>' +
-        '<button class="tr-mode' + (st.masterMode === 'knife' ? ' on' : '') + '" data-mode="knife"' +
-        (canTools ? ' title="Нож: +30% к работе кожевника"' : ' disabled') + '>Нож</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'axe' ? ' on' : '') + '" data-mode="axe" title="Топор: +30% дерева">Топор</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'pick' ? ' on' : '') + '" data-mode="pick" title="Кирка: +30% камня">Кирка</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'knife' ? ' on' : '') + '" data-mode="knife" title="Нож: +30% кожевнику">Нож</button>' +
         '</div></div>';
     }
 
@@ -390,6 +401,8 @@
     { key: 'science', label: 'Наука', icon: '📖' }
   ];
 
+  const STYLE_NAMES = { hunter: 'Охотники', farmer: 'Земледельцы', builder: 'Строители', scholar: 'Книжники', trader: 'Торговцы' };
+
   function renderManaged(st) {
     const own = st.owner === 0;
     const sn = T.settlementSnapshot(state, st);
@@ -400,6 +413,7 @@
       '<div class="tr-row"><span>Население</span><b id="obsPop">' + st.pop + '</b></div>' +
       '<div class="tr-row"><span>Жильё</span><b id="obsHouse">' + T.housingOf(st) + '</b></div>' +
       '<div class="tr-row"><span>Счастье</span><b>' + sn.happiness + '</b></div>' +
+      (!own && sn.aiStyle ? '<div class="tr-row"><span>Нрав</span><b>' + (STYLE_NAMES[sn.aiStyle] || sn.aiStyle) + '</b></div>' : '') +
       '</div>';
 
     if (!own) {
@@ -425,16 +439,22 @@
       const f = Math.floor(st.res.coins || 0);
       const mine = Math.floor(T.capital(state).res.fcoins || 0);
       html += '<div class="small muted">У соседа монет: <b>' + f + '</b> · у вас чужих монет: <b>' + mine + '</b></div>';
-      html += '<div class="tr-trade-row"><span>Продать</span>' +
-        '<button class="tr-btn" data-trade="sell:wood:10">10 🌲</button>' +
-        '<button class="tr-btn" data-trade="sell:food:10">10 🍖</button>' +
-        '<button class="tr-btn" data-trade="sell:copper:5">5 🟠</button></div>';
-      html += '<div class="tr-trade-row"><span>Купить</span>' +
-        '<button class="tr-btn" data-trade="buy:food:10">10 🍖</button>' +
-        '<button class="tr-btn" data-trade="buy:stone:10">10 ⛰</button>' +
-        '<button class="tr-btn" data-trade="buy:leather:5">5 🟤</button></div>';
+      const off = T.tradeOffers(state, st.id);
+      if (off.wants.length) {
+        html += '<div class="tr-trade-head">Соседу нужно — продайте</div>';
+        html += off.wants.map(o => '<button class="tr-btn tr-trade" data-trade="sell:' + o.key + ':' + o.qty + '">' +
+          o.icon + ' ' + o.qty + ' ' + o.name + ' → <b>' + o.price + '</b> 💰</button>').join('');
+      }
+      if (off.sells.length) {
+        html += '<div class="tr-trade-head">Сосед продаёт — купите</div>';
+        html += off.sells.map(o => '<button class="tr-btn tr-trade" data-trade="buy:' + o.key + ':' + o.qty + '">' +
+          o.icon + ' ' + o.qty + ' ' + o.name + ' ← <b>' + o.price + '</b> 🪙</button>').join('');
+      }
+      if (!off.wants.length && !off.sells.length) {
+        html += '<div class="small muted">Соседу пока нечего предложить: запасы в норме или не хватает монет.</div>';
+      }
     } else {
-      html += '<div class="small muted">Откроется, когда оба племени освоят монеты.</div>';
+      html += '<div class="small muted">Откроется, когда оба племени освоят монеты. До монет вещи передаются даром.</div>';
     }
     html += '</div>';
 
@@ -461,9 +481,10 @@
       }
       case 'wood': return '🌲 до 2/ч с человека';
       case 'stone': return '⛰ до 1.5/ч с человека';
-      case 'hunt':
-        if (!T.knows(s, 0, 'bowSpear')) return '🔒 нужны «Лук и копьё»';
-        return '🏹 2 оружия на охотника · 🍖 + 🟫';
+      case 'hunt': {
+        const armed = T.knows(s, 0, 'bowSpear') ? 'лук/копьё' : 'копьё';
+        return '🏹 охота доступна сразу · с оружием (' + armed + ') сильнее';
+      }
       case 'tanner': {
         const m = { hide: 'шкуры → кожа', clothes: 'кожа → одежда', shoes: 'кожа → обувь' }[st.tannerMode] || '';
         return '🟫 ' + m + (T.knows(s, 0, 'tanning') ? ' · дубление: +50%' : '') +
@@ -471,13 +492,13 @@
       }
       case 'master': {
         const m = {
-          bow: '🏹 лук: охота +50% еды',
+          bow: '🏹 лук: охота +50% мяса',
           spear: '🏹 копьё: охота +80% кожи',
           axe: '🪓 топор: +30% дерева',
           pick: '⛏ кирка: +30% камня',
           knife: '🔪 нож: +30% кожевнику'
         }[st.masterMode] || '';
-        return m + (st.masterMode === 'bow' || st.masterMode === 'spear'
+        return m + (st.masterMode === 'spear' || st.masterMode === 'bow'
           ? ' (дерево)' : ' (дерево + камень)');
       }
       case 'smith': {
@@ -906,10 +927,8 @@
       for (const k in T.RES) {
         const v = st.res[k] || 0;
         setText('res-' + k, fmtRes(v));
-        const rate = k === 'plants' ? ss.plantsRate : k === 'meat' ? ss.meatRate
-          : k === 'salt' ? ss.saltRate : k === 'water' ? ss.waterRate : null;
         const row = $('res-row-' + k);
-        if (row) row.style.display = (v >= 0.05 || rate != null) ? '' : 'none';
+        if (row && row.style.display === 'none') row.style.display = '';
       }
       setText('rate-plants', (ss.plantsRate >= 0 ? '+' : '') + ss.plantsRate.toFixed(1) + '/ч');
       setText('rate-meat', (ss.meatRate >= 0 ? '+' : '') + ss.meatRate.toFixed(1) + '/ч');
@@ -986,7 +1005,9 @@
 
     // структурные изменения
     const lSig = [selectedId, st && st.build ? st.build.key : '-',
-      st ? JSON.stringify(st.buildings) : '-'].join('|');
+      st ? JSON.stringify(st.buildings) : '-',
+      st ? ['ore', 'copper', 'coins', 'fcoins', 'dishes', 'salt', 'leather', 'shoes']
+        .map(k => (st.res[k] || 0) > 0 ? 1 : 0).join('') : ''].join('|');
     if (lSig !== leftSig) { leftSig = lSig; renderLeft(); }
 
     const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
@@ -1114,7 +1135,7 @@
         const p = tradeAttr.split(':');
         const r = T.trade(state, st.id, p[1], Number(p[2]), p[0]);
         if (!r.ok) toast(r.why);
-        else { rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
+        else { toast('Сделка совершена.'); rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
         return;
       }
       const scout = t.getAttribute('data-scout');

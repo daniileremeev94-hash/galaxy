@@ -1219,7 +1219,7 @@ td.bad { color: var(--bad); }
 
 .tr-marker {
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(0.66);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1295,6 +1295,16 @@ td.bad { color: var(--bad); }
   padding-top: 8px;
   border-top: 1px dashed rgba(120, 170, 255, 0.18);
 }
+.tr-res-group {
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 6px 0 2px;
+  opacity: 0.8;
+}
+.tr-trade-head { font-size: 10px; color: var(--muted); margin: 8px 0 4px; }
+.tr-trade { display: flex; width: 100%; justify-content: flex-start; margin-bottom: 4px; }
 
 /* ---------- древо знаний ---------- */
 .tr-tree {
