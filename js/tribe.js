@@ -17,7 +17,6 @@
     MAX_POP: 48,
     MAX_HOUSES: 12,
     MAX_FOUNDED: 2,
-    CARAVAN_HOURS: 36,
     MATURE_HOURS: 48,
     BUILD_BASE: 6,
     BUILD_PENALTY: 0.15,
@@ -78,6 +77,7 @@
     { key: 'explore',  name: 'Разведка',       icon: '🔭', fixed: Infinity },
     { key: 'research', name: 'Исследования',   icon: '📖', fixed: Infinity },
     { key: 'nuggets',  name: 'Самородки',      icon: '🪙', fixed: Infinity },
+    { key: 'mine',     name: 'Шахта',          icon: '⛏', fixed: 4, building: 'mine' },
     { key: 'smith',    name: 'Кузнец',         icon: '🔨', fixed: 2, building: 'kuznya' },
     { key: 'smelter',  name: 'Плавка',         icon: '🔥', fixed: 1, building: 'smelter' }
   ];
@@ -89,7 +89,8 @@
     well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1, tech: 'wellDig' },
     warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4, tech: 'storage' },
     smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' },
-    kuznya:    { key: 'kuznya',    name: 'Кузня',     icon: '🔨', cost: { wood: 25, stone: 20, copper: 6 }, base: 10, max: 1, tech: 'copperForging' }
+    kuznya:    { key: 'kuznya',    name: 'Кузня',     icon: '🔨', cost: { wood: 25, stone: 20, copper: 6 }, base: 10, max: 1, tech: 'copperForging' },
+    mine:      { key: 'mine',      name: 'Шахта',     icon: '⛏', cost: { wood: 30, stone: 30 }, base: 10, max: 1, tech: 'mining' }
   };
 
   // type: tech — знание, work — открывает работу, build — открывает постройку,
@@ -199,6 +200,20 @@
       cost: { copper: 3, wood: 4 }, hours: 4,
       desc: 'Кузнец чеканит монеты. За работу жители получают плату и покупают одежду и обувь.',
       reason: 'Медь есть, но обмен идёт наугад'
+    },
+    mining: {
+      key: 'mining', name: 'Горное дело', icon: '⛏', era: 1,
+      tier: 0, type: 'build', needs: 'copperSmelt',
+      cost: { wood: 20, stone: 15 }, hours: 6,
+      desc: 'Открывает шахту: шахтёры добывают руду из недр.',
+      reason: 'Недра разведаны, но копать нечем'
+    },
+    bronze: {
+      key: 'bronze', name: 'Бронза', icon: '🥉', era: 1,
+      tier: 1, type: 'upgrade', needs: 'mining',
+      cost: { copper: 8, stone: 6 }, hours: 8,
+      desc: 'Сплав меди крепче: инструменты не ломаются, добыча руды выше.',
+      reason: 'Медь мягкая, нужен сплав'
     }
   };
 
@@ -649,6 +664,7 @@
     if (!(st.buildings.workshop > 0) && knows(s, st.owner, 'bowSpear')) list.push('workshop');
     if (!(st.buildings.smelter > 0) && knows(s, st.owner, 'copperSmelt') && st.res.wood > 30) list.push('smelter');
     if (!(st.buildings.kuznya > 0) && knows(s, st.owner, 'copperForging') && (st.res.copper || 0) > 6) list.push('kuznya');
+    if (!(st.buildings.mine > 0) && knows(s, st.owner, 'mining') && totalPop(st) >= 8) list.push('mine');
     if (st.res.wood > resCap(st, 'wood') * 0.85 && (st.buildings.warehouse || 0) < 2) list.push('warehouse');
     for (const key of list) {
       if (canBuild(s, st.id, key).ok) { startBuild(s, st.id, key); return; }
@@ -720,6 +736,7 @@
 
       // медь: самородки с поверхности и плавка
       if (free >= 2 && kn.done.nuggets && (st.res.ore || 0) < 20 && kn.deposits && kn.deposits.copper > 0) take('nuggets', 1);
+      if (free >= 2 && (st.buildings.mine || 0) > 0 && kn.deposits && kn.deposits.copper > 0) take('mine', 1);
       if (free >= 2 && (st.buildings.smelter || 0) > 0 && (st.res.ore || 0) > 4 && st.res.wood > 8) take('smelter', 1);
       if (free >= 2 && (st.buildings.kuznya || 0) > 0 && (st.res.copper || 0) > 1 && st.res.wood > 5) {
         st.smithMode = (st.res.weapons || 0) < 6 ? 'weapons'
@@ -851,10 +868,12 @@
     if (!chk.ok) return chk;
     const st = settlement(s, sid);
     const id = Math.max.apply(null, settlements(s).map(x => x.id)) + 1;
+    const idx = settlements(s).length;
+    const ang = -Math.PI / 2 + idx * (Math.PI * 2 / 8);
     const settlers = 4;
     st.pop -= settlers;
     const ns = makeSettlement(id, 'Поселение ' + id, 0,
-      0.18 + rand(s) * 0.25, 0.25 + rand(s) * 0.5, {});
+      0.5 + 0.32 * Math.cos(ang), 0.5 + 0.32 * Math.sin(ang), {});
     ns.managed = true;
     ns.vector = 'balanced';
     ns.pop = settlers;
@@ -870,42 +889,35 @@
     return { ok: true, id: id };
   }
 
-  // ---------- караван: торговля с инопланетянами ----------
-  const CARAVAN_OFFERS = [
-    { give: { wood: 20 }, take: { copper: 3 }, label: '20 🌲 → 3 🟠' },
-    { give: { food: 20 }, take: { ore: 2 }, label: '20 🍖 → 2 🪙' },
-    { give: { stone: 10 }, take: { leather: 2 }, label: '10 ⛰ → 2 🟤' },
-    { give: { copper: 6 }, take: { coins: 12 }, label: '6 🟠 → 12 💰' }
-  ];
 
-  function tickCaravan(s, dt) {
-    if (s.nextCaravan == null) s.nextCaravan = 20;
-    if (s.caravan && s.t >= s.caravan.until) s.caravan = null;
-    s.nextCaravan -= dt;
-    if (s.nextCaravan > 0 || s.caravan) return;
-    s.nextCaravan = CFG.CARAVAN_HOURS;
-    s.caravan = { until: s.t + 18, offers: CARAVAN_OFFERS.map((o, i) => ({ id: i })) };
-    log(s, 'К планете прибыл торговый караван.', 'event');
+  // ---------- эпохи ----------
+  function eraGoals(s) {
+    const kn = myKnowledge(s);
+    const founded = settlements(s).filter(x => x.owner === 0 && x.managed).length;
+    let pop = 0;
+    for (const st of settlements(s)) if (st.owner === 0) pop += totalPop(st);
+    return [
+      { key: 'smelt', text: 'Плавка меди', done: !!kn.done.copperSmelt },
+      { key: 'forge', text: 'Ковка меди', done: !!kn.done.copperForging },
+      { key: 'coins', text: 'Монеты', done: !!kn.done.coins },
+      { key: 'settle', text: 'Основать 2 поселения', done: founded >= 2 },
+      { key: 'pop', text: '30 жителей на планете', done: pop >= 30 }
+    ];
   }
 
-  function caravanTrade(s, idx) {
-    if (!s.caravan) return { ok: false, why: 'Каравана нет' };
-    const off = CARAVAN_OFFERS[idx];
-    if (!off) return { ok: false, why: 'Нет такого предложения' };
-    const st = capital(s);
-    for (const k in off.give) {
-      if ((st.res[k] || 0) < off.give[k]) return { ok: false, why: 'Не хватает: ' + RES[k].name };
-    }
-    for (const k in off.take) {
-      if ((st.res[k] || 0) + off.take[k] > resCap(st, k)) return { ok: false, why: 'Склад полон' };
-    }
-    for (const k in off.give) st.res[k] -= off.give[k];
-    for (const k in off.take) st.res[k] = (st.res[k] || 0) + off.take[k];
-    log(s, 'Караван: обменяли ' + off.label, 'trade');
-    return { ok: true };
+  function eraReady(s) {
+    return s.era === 0 && eraGoals(s).every(g => g.done);
   }
 
-  function step(s, dt) {    s.t += dt;
+  function checkEra(s) {
+    if (!eraReady(s)) return false;
+    s.era = 1;
+    log(s, 'Племя вступило в эпоху Металлов: открылись недра и шахты.', 'era');
+    return true;
+  }
+
+  function step(s, dt) {
+    s.t += dt;
     s.day = Math.floor(s.t / CFG.DAY_HOURS) + 1;
     s.season = Math.floor(s.t / CFG.SEASON_HOURS) % 4;
     const season = SEASONS[s.season];
@@ -919,8 +931,8 @@
     tickResearch(s, dt);
     tickExplore(s, dt);
     tickScout(s, dt);
-    tickCaravan(s, dt);
     tickEvents(s, dt);
+    checkEra(s);
   }
 
   function tickMarket(s, st, dt) {
@@ -962,7 +974,7 @@
   function tickSettlement(s, st, dt, season) {
     const winter = season.key === 'winter';
     const known = key => knows(s, st.owner, key);
-    const eff = effOf(st) * (known('cleanWater') ? 1.05 : 1);
+    const eff = effOf(st) * (known('cleanWater') ? 1.05 : 1) * (known('bronze') ? 1.05 : 1);
     const workers = Math.max(1, st.pop);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / workers);
     const hasTools = (st.res.tools || 0) > 0;
@@ -1038,6 +1050,17 @@
       }
     }
 
+    if ((J.mine || 0) > 0 && (st.buildings.mine || 0) > 0) {
+      const kn = knowledgeOf(s, st.owner);
+      const dep = kn.deposits ? (kn.deposits.copper || 0) : 0;
+      if (dep > 0) {
+        const boost = known('bronze') ? 1.2 : 1;
+        const take = Math.min(dep, (J.mine || 0) * 1.2 * eff * boost * dt);
+        kn.deposits.copper -= take;
+        st.res.ore += take;
+      }
+    }
+
     if ((J.nuggets || 0) > 0) {
       const kn = knowledgeOf(s, st.owner);
       const dep = kn.deposits ? (kn.deposits.copper || 0) : 0;
@@ -1096,8 +1119,8 @@
       }
     }
 
-    // износ инструментов
-    if ((st.res.tools || 0) > 0) {
+    // износ инструментов; бронзовые не ломаются
+    if ((st.res.tools || 0) > 0 && !known('bronze')) {
       const used = Math.min(st.res.tools, (J.wood || 0) + (J.stone || 0) + (J.food || 0) + (J.hunt || 0));
       if (rand(s) < used * 0.004 * dt) {
         st.res.tools = Math.max(0, st.res.tools - 1);
@@ -1363,6 +1386,8 @@
       era: s.era,
       eraName: era.name,
       eraNote: era.note,
+      goals: eraGoals(s),
+      eraReady: eraReady(s),
       research: kn.research,
       layer: layer,
       layerOpen: !!layer && layer.era <= s.era,
@@ -1392,8 +1417,6 @@
     s.rndState = raw.rndState || s.rndState;
     s.chronicle = raw.chronicle || [];
     s.nextEvent = raw.nextEvent != null ? raw.nextEvent : 9;
-    s.caravan = raw.caravan || null;
-    s.nextCaravan = raw.nextCaravan != null ? raw.nextCaravan : 20;
     s.scout = raw.scout || null;
     s.planet = raw.planet;
     for (const st of s.planet.settlements) {
@@ -1442,7 +1465,8 @@
     create, tick, snapshot, settlementSnapshot, serialize, deserialize,
     settlements, settlement, capital, capitalOf,
     knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,
-    startScout, stopScout, canFound, found, caravanTrade, CARAVAN_OFFERS,
+    startScout, stopScout, canFound, found,
+    eraGoals, eraReady, checkEra,
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,
     canInsulate, insulate, INSULATE_COST,

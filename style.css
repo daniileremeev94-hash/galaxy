@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   --bg: #04050a;
   --bg2: #070b14;
   --panel: rgba(9, 14, 26, 0.92);
@@ -1263,13 +1263,28 @@ td.bad { color: var(--bad); }
 .tr-tree-cta { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .tr-tree-open { flex: 0 0 auto; }
 .tr-hintline { margin-top: 6px; font-size: 10.5px; color: var(--accent); min-height: 14px; }
-.tr-caravan {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(120, 170, 255, 0.1);
+.tr-goals { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 2px; }
+.tr-tree-goals {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(120, 170, 255, 0.1);
 }
-.tr-caravan-offers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.tr-caravan-offers .tr-btn { font-size: 10px; padding: 3px 8px; }
+.tr-tree-goals:empty { display: none; }
+.tr-goals-head { font-size: 10px; color: var(--muted); margin-right: 4px; }
+.tr-goal {
+  font-size: 9.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 170, 255, 0.18);
+  color: var(--muted);
+}
+.tr-goal.on { color: var(--good); border-color: rgba(60, 200, 120, 0.4); background: rgba(30, 90, 60, 0.18); }
 .tr-insulate {
   display: flex;
   align-items: center;

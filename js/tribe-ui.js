@@ -1,4 +1,4 @@
-/* Экран планеты племени: поселения на планете, управление по краям.
+﻿/* Экран планеты племени: поселения на планете, управление по краям.
    У каждого племени свои исследования и своя разведка планеты. */
 (function () {
   'use strict';
@@ -204,19 +204,10 @@
       '<button class="tr-tab' + (rightTab === 'build' ? ' on' : '') + '" data-rtab="build" id="tabBuild">🏗 Стройка' +
       (st.build ? ' · ' + Math.round(st.build.progress * 100) + '%' : '') + '</button>' +
       '</div>';
-    if (state.caravan) html += caravanBlock();
     html += rightTab === 'build' ? renderBuildTab(st) : renderJobsTab(st);
     box.innerHTML = html;
   }
 
-  function caravanBlock() {
-    const s = state;
-    return '<div class="tr-card tr-caravan"><div class="tr-row"><span>🛖 Караван инопланетян</span>' +
-      '<b id="caravanLeft">' + Math.max(0, Math.ceil(s.caravan.until - s.t)) + ' ч</b></div>' +
-      '<div class="tr-caravan-offers">' +
-      T.CARAVAN_OFFERS.map((o, i) => '<button class="tr-btn" data-caravan="' + i + '">' + o.label + '</button>').join('') +
-      '</div></div>';
-  }
 
   function renderJobsTab(st) {
     const s = state;
@@ -515,6 +506,19 @@
     const tiers = Object.keys(byTier).map(Number).sort((a, b) => a - b);
     const tierNames = ['Основы', 'Развитие', 'Мастерство', 'Ремесло', 'Быт', 'Обмен'];
     let html = '';
+    const sn = T.snapshot(s);
+    const goalsBox = $('trTreeGoals');
+    if (goalsBox) {
+      if (s.era === 0) {
+        const goals = sn.goals || [];
+        const done = goals.filter(g => g.done).length;
+        goalsBox.innerHTML = '<span class="tr-goals-head">Цель эпохи ' + done + '/' + goals.length + '</span>' +
+          goals.map(g => '<span class="tr-goal' + (g.done ? ' on' : '') + '">' +
+            (g.done ? '✓' : '○') + ' ' + esc(g.text) + '</span>').join('');
+      } else {
+        goalsBox.innerHTML = '<span class="tr-goals-head">Эпоха: ' + sn.eraName + '</span>';
+      }
+    }
     for (const t of tiers) {
       html += '<div class="rt-col" data-tier="' + t + '">' +
         '<div class="rt-col-head">' + (tierNames[t] || ('Ярус ' + (t + 1))) + '</div>';
@@ -601,6 +605,11 @@
     const kn = T.myKnowledge(s);
     const st = T.capital(s);
     if (!st) return '';
+    const sn = T.snapshot(s);
+    if (sn.eraReady) return 'Цель эпохи выполнена: скоро племя вступит в эпоху Металлов.';
+    if (!kn.done.mining && sn.era >= 1) {
+      return 'Совет: изучите «Горное дело» — откроется шахта.';
+    }
     if (!(st.buildings.well > 0) && kn.done.wellDig && T.canBuild(s, st.id, 'well').ok) {
       return 'Совет: постройте колодец — водовозы будут приносить больше воды.';
     }
@@ -657,10 +666,20 @@
     const sn = T.snapshot(s);
     const sel = selected();
     const sci = sel && sel.owner === 0 ? sel : T.capital(s);
+    const goals = sn.goals || [];
+    const goalsDone = goals.filter(g => g.done).length;
     let html = '<div class="tr-card tr-research">' +
       '<h3>Исследования · вашего племени</h3>' +
-      '<div class="tr-era">Эпоха: ' + sn.eraName + ' · ' + sn.eraNote.toLowerCase() + '</div>' +
+      '<div class="tr-era">Эпоха: ' + sn.eraName + ' · ' + sn.eraNote.toLowerCase() +
+      (s.era === 0 ? ' · цель ' + goalsDone + '/' + goals.length : '') + '</div>' +
       scienceRow(sci);
+
+    if (s.era === 0) {
+      const next = goals.find(g => !g.done);
+      if (next) {
+        html += '<div class="tr-hintline" style="margin:0 0 4px">Следующая цель: ' + esc(next.text) + '</div>';
+      }
+    }
 
     html += '<div class="tr-layer">' +
       '<div class="tr-row"><span>Разведка планеты · ваше племя</span><b id="layerPct">0%</b></div>' +
@@ -855,7 +874,6 @@
       if (rse) rse.className = 'tr-status ' + rst.cls;
     }
     setText('researchersN', sn.researchers);
-    if (s.caravan) setText('caravanLeft', Math.max(0, Math.ceil(s.caravan.until - s.t)) + ' ч');
     setText('nextHint', nextHint(s));
     updateLayer();
 
@@ -867,7 +885,7 @@
     const rSig = [selectedId, rightTab, st && st.build ? st.build.key : '-',
       st ? JSON.stringify(st.buildings) : '-', st && st.owner === 0 ? st.masterMode : '-',
       st && st.owner === 0 ? st.tannerMode + st.smithMode : '-',
-      s.caravan ? Math.ceil(s.caravan.until - s.t) : '-',
+      
       Object.keys(st ? T.knowledgeOf(s, st.owner).done : kn.done).sort().join(','), st ? st.pop : '-',
       st && st.smelt.mastery >= 1 ? 1 : 0, st ? (st.insulated || 0) : '-'];
     if (st && (st.owner !== 0 || st.managed)) {
@@ -881,9 +899,8 @@
     const rKey = rSig.join('|');
     if (rKey !== rightSig) { rightSig = rKey; renderRight(); }
 
-    const bSig = [selectedId, kn.research ? kn.research.key : '-', Object.keys(kn.done).sort().join(','),
+    const bSig = [selectedId, s.era, kn.research ? kn.research.key : '-', Object.keys(kn.done).sort().join(','),
       kn.explore.layer, kn.found.copper ? 1 : 0, hideSum(s),
-      s.caravan ? 'c' + Math.ceil(s.caravan.until - s.t) : '-',
       Object.keys(T.IDEAS).filter(k => T.ideaLocked(s, k, 0)).join(',')].join('|');
     if (bSig !== bottomSig) { bottomSig = bSig; renderBottom(); }
 
@@ -982,13 +999,6 @@
         const r = T.trade(state, 2, p[1], Number(p[2]), p[0]);
         if (!r.ok) toast(r.why);
         else { rightSig = ''; renderRight(); leftSig = ''; renderLeft(); updateLive(); }
-        return;
-      }
-      const carIdx = t.getAttribute('data-caravan');
-      if (carIdx != null) {
-        const r = T.caravanTrade(state, Number(carIdx));
-        if (!r.ok) toast(r.why);
-        else { leftSig = ''; renderLeft(); bottomSig = ''; renderBottom(); updateLive(); }
         return;
       }
       const scout = t.getAttribute('data-scout');

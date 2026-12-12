@@ -342,17 +342,6 @@ nwOwn.buildings.dwelling = 2;
 assert.equal(T.canFound(nw, 1).ok, false, 'третье поселение основать нельзя');
 assert.ok(T.canFound(nw, 1).why.indexOf('2 из 2') >= 0, 'видно лимит поселений');
 
-// 13h. Караван: инопланетная торговля снимает тупик по меди
-const car = T.create('caravan');
-car.nextCaravan = 0;
-T.tick(car, 1);
-assert.ok(car.caravan, 'караван прибыл');
-const carSt = own(car);
-carSt.res.wood = 40;
-const carOk = T.caravanTrade(car, 0);
-assert.ok(carOk.ok, 'обмен с караваном прошёл');
-assert.ok((carSt.res.copper || 0) > 0, 'караван дал медь');
-
 // 13i. Изделия не теряются, когда склад полон
 const noLoss = T.create('no-loss');
 const nlSt = own(noLoss);
@@ -367,6 +356,51 @@ const capTools = T.resCap(nlSt, 'tools');
 T.tick(noLoss, 3);
 assert.ok(nlSt.res.tools <= capTools, 'инструменты не выше лимита');
 assert.ok(nlSt.prod.tools > 0, 'излишек сохранён в буфере, а не потерян');
+
+// 13j. Эпоха Металлов: цели, переход, недра и шахта
+const era = T.create('era-test');
+const eraSt = own(era);
+const goals0 = T.eraGoals(era);
+assert.equal(goals0.every(g => !g.done), true, 'в начале цели эпохи не выполнены');
+T.myKnowledge(era).done.copperSmelt = true;
+T.myKnowledge(era).done.copperForging = true;
+T.myKnowledge(era).done.coins = true;
+T.myKnowledge(era).done.settle = true;
+eraSt.pop = 8;
+T.found(era, 1);
+eraSt.pop = 8;
+T.found(era, 1);
+for (const x of T.settlements(era)) if (x.owner === 0) x.pop = 12;
+assert.equal(T.eraReady(era), true, 'цели эпохи выполнены');
+T.tick(era, 1);
+assert.equal(era.era, 1, 'наступила эпоха Металлов');
+assert.equal(T.snapshot(era).layerOpen, true, 'недра открылись');
+assert.ok(T.ideaVisible(era, 'mining', 0), 'доступно горное дело');
+assert.equal(T.canBuild(era, 1, 'mine').ok, false, 'без горного дела шахту не строить');
+T.myKnowledge(era).done.mining = true;
+eraSt.res.wood = 40;
+eraSt.res.stone = 40;
+assert.ok(T.canBuild(era, 1, 'mine').ok, 'с горным делом шахту можно строить');
+
+// 13k. Шахта даёт руду из недр, бронза ускоряет добычу
+const mineT = T.create('mine-test');
+const mineSt = own(mineT);
+T.myKnowledge(mineT).done.mining = true;
+T.myKnowledge(mineT).done.copperSmelt = true;
+T.myKnowledge(mineT).done.nuggets = true;
+T.myKnowledge(mineT).deposits = { copper: 200 };
+mineSt.buildings.mine = 1;
+mineSt.res.ore = 0;
+for (const j of T.JOBS) mineSt.jobs[j.key] = 0;
+mineSt.jobs.mine = 2;
+T.normalizeJobs(mineT, mineSt);
+T.tick(mineT, 3);
+assert.ok(mineSt.res.ore > 0, 'шахта даёт руду');
+const oreNoBronze = mineSt.res.ore;
+mineSt.res.ore = 0;
+T.myKnowledge(mineT).done.bronze = true;
+T.tick(mineT, 3);
+assert.ok(mineSt.res.ore > oreNoBronze, 'бронза ускоряет добычу руды');
 
 // 13h. Разведчики подсматривают технологии соседа
 const sp = T.create('scout');
