@@ -14,8 +14,8 @@
     VERSION: 6,
     DAY_HOURS: 24,
     SEASON_HOURS: 24,
-    MAX_POP: 48,
-    MAX_HOUSES: 12,
+    MAX_POP: 60,
+    MAX_HOUSES: 15,
     MAX_FOUNDED: 2,
     MATURE_HOURS: 48,
     BUILD_BASE: 6,
@@ -41,10 +41,12 @@
   ];
 
   const RES = {
-    food:    { name: 'Еда',         icon: '🍖', unit: 'ед' },
+    plants:  { name: 'Раст. еда',   icon: '🌿', unit: 'ед' },
+    meat:    { name: 'Мясо',        icon: '🍖', unit: 'ед' },
     water:   { name: 'Вода',        icon: '💧', unit: 'ед' },
     wood:    { name: 'Дерево',      icon: '🌲', unit: 'ед' },
     stone:   { name: 'Камень',      icon: '⛰', unit: 'ед' },
+    salt:    { name: 'Соль',        icon: '🧂', unit: 'ед' },
     hide:    { name: 'Шкура',      icon: '🟫', unit: 'ед' },
     leather: { name: 'Кожа',       icon: '🟤', unit: 'ед' },
     clothes: { name: 'Одежда',     icon: '🧵', unit: 'шт' },
@@ -61,14 +63,15 @@
 
   // Базовые лимиты склада. Склад повышает их в полтора раза за штуку.
   const CAPS = {
-    food: 60, water: 60, wood: 80, stone: 80, hide: 30, leather: 30,
+    plants: 60, meat: 40, water: 60, wood: 80, stone: 80, salt: 40, hide: 30, leather: 30,
     ore: 100, copper: 50, coins: 300, fcoins: 300, scrap: 20, clothes: 30, shoes: 20,
     weapons: 20, tools: 20, dishes: 20
   };
 
   const JOBS = [
-    { key: 'food',     name: 'Собирательство', icon: '🍖', fixed: Infinity },
+    { key: 'food',     name: 'Собирательство', icon: '🌿', fixed: Infinity },
     { key: 'water',    name: 'Вода',           icon: '💧', fixed: Infinity },
+    { key: 'salt',     name: 'Соль',           icon: '🧂', fixed: Infinity },
     { key: 'wood',     name: 'Дерево',         icon: '🌲', fixed: Infinity },
     { key: 'stone',    name: 'Камень',         icon: '⛰', fixed: Infinity },
     { key: 'hunt',     name: 'Охота',          icon: '🏹', fixed: Infinity, armed: true },
@@ -83,7 +86,7 @@
   ];
 
   const BUILDINGS = {
-    dwelling:  { key: 'dwelling',  name: 'Жилище',    icon: '🛖', cost: { wood: 10, stone: 5 },  base: 6,  max: 12, housing: 4 },
+    dwelling:  { key: 'dwelling',  name: 'Жилище',    icon: '🛖', cost: { wood: 10, stone: 5 },  base: 6,  max: 15, housing: 4 },
     tanner:    { key: 'tanner',    name: 'Кожевня',   icon: '🟫', cost: { wood: 15, stone: 5 },  base: 8,  max: 1 },
     workshop:  { key: 'workshop',  name: 'Мастерская', icon: '🛠', cost: { wood: 20, stone: 10 }, base: 10, max: 1 },
     well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1, tech: 'wellDig' },
@@ -196,10 +199,17 @@
     },
     coins: {
       key: 'coins', name: 'Монеты', icon: '💰', era: 0,
-      tier: 5, type: 'upgrade', needs: 'copperForging',
+      tier: 4, type: 'upgrade', needs: 'copperForging',
       cost: { copper: 3, wood: 4 }, hours: 4,
       desc: 'Кузнец чеканит монеты. За работу жители получают плату и покупают одежду и обувь.',
       reason: 'Медь есть, но обмен идёт наугад'
+    },
+    chiefs: {
+      key: 'chiefs', name: 'Вожди племени', icon: '👑', era: 0,
+      tier: 3, type: 'upgrade', needs: 'settle',
+      cost: { wood: 10, hide: 4 }, hours: 5,
+      desc: 'Позволяет передавать новые поселения под управление вождя-ИИ.',
+      reason: 'Поселений больше, чем рук вождя'
     },
     mining: {
       key: 'mining', name: 'Горное дело', icon: '⛏', era: 1,
@@ -305,9 +315,23 @@
     return out;
   }
 
+  // ---------- отношения ----------
+  function relation(s, owner) {
+    if (!s.relations || !s.relations[0]) return 50;
+    return s.relations[0][owner] == null ? 50 : s.relations[0][owner];
+  }
+
+  function changeRelation(s, a, b, delta) {
+    if (!s.relations) return;
+    if (!s.relations[a]) s.relations[a] = {};
+    if (!s.relations[b]) s.relations[b] = {};
+    s.relations[a][b] = clamp((s.relations[a][b] == null ? 50 : s.relations[a][b]) + delta, 0, 100);
+    s.relations[b][a] = clamp((s.relations[b][a] == null ? 50 : s.relations[b][a]) + delta, 0, 100);
+  }
+
   // ---------- создание ----------
   function baseRes() {
-    return { food: 60, water: 40, wood: 30, stone: 20, hide: 0, leather: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, coins: 0, fcoins: 0, scrap: 0, dishes: 0 };
+    return { plants: 40, meat: 20, water: 40, wood: 30, stone: 20, salt: 0, hide: 0, leather: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, coins: 0, fcoins: 0, scrap: 0, dishes: 0 };
   }
 
   function makeSettlement(id, name, owner, x, y, opts) {
@@ -323,7 +347,7 @@
       housing: 0,
       happiness: 60,
       res: Object.assign(baseRes(), opts.res || {}),
-      jobs: Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smith: 0, smelter: 0 }, opts.jobs || {}),
+      jobs: Object.assign({ food: 0, water: 0, salt: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, mine: 0, smith: 0, smelter: 0 }, opts.jobs || {}),
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
       insulated: 0,
@@ -348,11 +372,17 @@
       buildings: { dwelling: 2, tanner: 1, workshop: 1 },
       jobs: { food: 2, water: 1, wood: 1, stone: 1, tanner: 1, explore: 1 }
     });
-    const other = makeSettlement(2, 'Соседнее племя', 1, 0.68, 0.34, {
-      pop: 6,
-      buildings: { dwelling: 2 },
-      jobs: { food: 2, water: 1, wood: 1, stone: 1, explore: 1 }
-    });
+    const neighbors = [];
+    const names = ['Племя Красной реки', 'Лесное племя', 'Племя Серых скал', 'Речное племя', 'Племя Холма'];
+    for (let i = 0; i < 5; i++) {
+      const ang = -Math.PI / 2 + (i + 1) * (Math.PI * 2 / 6);
+      neighbors.push(makeSettlement(i + 2, names[i], i + 1,
+        0.5 + 0.34 * Math.cos(ang), 0.5 + 0.34 * Math.sin(ang), {
+          pop: 6,
+          buildings: { dwelling: 2 },
+          jobs: { food: 2, water: 1, wood: 1, stone: 1, explore: 1 }
+        }));
+    }
 
     const s = {
       v: CFG.VERSION,
@@ -364,23 +394,30 @@
       season: 0,
       era: 0,
       knowledge: {},
+      relations: {},
       chronicle: [],
       nextEvent: 9,
       planet: {
         name: 'Планета племени',
-        settlements: [own, other]
+        settlements: [own].concat(neighbors)
       }
     };
     for (const st of s.planet.settlements) {
       st.housing = housingOf(st);
       knowledgeOf(s, st.owner);
     }
-    log(s, 'Племя основано на планете. Поселений: 2.', 'start');
+    // отношения 0..100: сначала все нейтральны
+    for (let a = 0; a <= 5; a++) {
+      s.relations[a] = {};
+      for (let b = 0; b <= 5; b++) s.relations[a][b] = a === b ? 100 : 50;
+    }
+    log(s, 'Племя основано на планете. Соседей: 5.', 'start');
     return s;
   }
 
   // ---------- производные величины ----------
   function totalPop(st) { return st.pop + st.children.length; }
+  function capitalPop(s) { return totalPop(capital(s)); }
   function seasonOf(s) { return SEASONS[Math.floor(s.t / CFG.SEASON_HOURS) % 4]; }
   function housingOf(st) { return (st.buildings.dwelling || 0) * BUILDINGS.dwelling.housing; }
   function effOf(st) {
@@ -391,11 +428,14 @@
     const base = CAPS[key] || 100;
     let cap = base * (1 + 0.5 * (st.buildings.warehouse || 0));
     // посуда хранит еду и воду: +1 к лимиту за штуку
-    if (key === 'food' || key === 'water') cap += Math.min(20, (st.res.dishes || 0));
+    if (key === 'plants' || key === 'meat' || key === 'water') cap += Math.min(20, (st.res.dishes || 0));
     return Math.round(cap);
   }
   function storageCap(st) {
-    return { food: resCap(st, 'food'), water: resCap(st, 'water'), wood: resCap(st, 'wood'), stone: resCap(st, 'stone') };
+    return {
+      plants: resCap(st, 'plants'), meat: resCap(st, 'meat'),
+      water: resCap(st, 'water'), wood: resCap(st, 'wood'), stone: resCap(st, 'stone')
+    };
   }
 
   function settlements(s) { return s.planet.settlements; }
@@ -423,6 +463,7 @@
     const kn = knowledgeOf(s, st.owner);
     if (def.armed && !kn.done.bowSpear) return 0;
     if (key === 'nuggets' && !kn.done.nuggets) return 0;
+    if (key === 'salt' && !kn.found.salt && !layerExplored(kn, WATER_LAYER)) return 0;
     const current = st.jobs[key] || 0;
     const others = Math.max(0, assignedWorkers(st) - current);
     const buildUse = st.build ? (st.build.workers || 0) : 0;
@@ -562,6 +603,7 @@
     owner = owner == null ? 0 : owner;
     const idea = IDEAS[key];
     if (!idea) return false;
+    if (!ideaKnown(s, key, owner)) return false;
     const kn = knowledgeOf(s, owner);
     if (kn.done[key] || (kn.research && kn.research.key === key)) return false;
     if ((idea.era || 0) > s.era) return false;
@@ -573,6 +615,8 @@
     const idea = IDEAS[key];
     if (!idea) return false;
     const kn = knowledgeOf(s, owner);
+    if (key === 'settle' && capitalPop(s) < 50) return false;
+    if (key === 'chiefs' && !kn.done.settle) return false;
     if (kn.done[key]) return true;
     if (kn.revealed && kn.revealed[key]) return true;
     if (!idea.needs) return true;
@@ -695,8 +739,8 @@
 
     const eff = effOf(st);
     const eaters = totalPop(st);
-    const capF = resCap(st, 'food');
-    const starving = st.res.food < capF * 0.2 || st.hungry > 0;
+    const capF = resCap(st, 'plants') + resCap(st, 'meat');
+    const starving = (st.res.plants + st.res.meat) < capF * 0.2 || st.hungry > 0;
     const kn = knowledgeOf(s, st.owner);
 
     const jobs = {};
@@ -776,7 +820,7 @@
 
   // ---------- тик ----------
   // ---------- торговля ----------
-  const TRADE_PRICE = { food: 1, wood: 1, stone: 1, hide: 1, leather: 2, ore: 2, copper: 3, tools: 4, weapons: 4, clothes: 3, shoes: 3, dishes: 3, coins: 1 };
+    const TRADE_PRICE = { plants: 1, meat: 2, water: 1, wood: 1, stone: 1, salt: 3, hide: 1, leather: 2, ore: 2, copper: 3, tools: 4, weapons: 4, clothes: 3, shoes: 3, dishes: 3, coins: 1 };
 
   function tradeAllowed(s) {
     return knows(s, 0, 'coins') && knows(s, 1, 'coins');
@@ -800,6 +844,7 @@
       cap.res.fcoins = (cap.res.fcoins || 0) + sum;
       st.res[key] = (st.res[key] || 0) + n;
       st.res.coins -= sum;
+      changeRelation(s, 0, st.owner, 2);
       log(s, st.name + ': куплено у нас ' + RES[key].name + ' ×' + n, 'trade');
       return { ok: true };
     }
@@ -810,6 +855,7 @@
     cap.res[key] = (cap.res[key] || 0) + n;
     st.res[key] -= n;
     st.res.coins += sum;
+    changeRelation(s, 0, st.owner, 2);
     log(s, st.name + ': продано нам ' + RES[key].name + ' ×' + n, 'trade');
     return { ok: true };
   }
@@ -842,6 +888,7 @@
     const key = unknown[Math.floor(rand(s) * unknown.length)];
     knMe.revealed = knMe.revealed || {};
     knMe.revealed[key] = true;
+    changeRelation(s, 0, st.owner, -8);
     log(s, 'Разведчики подсмотрели у соседа: ' + (IDEAS[key] ? IDEAS[key].name : key) + '.', 'scout');
   }
 
@@ -852,6 +899,7 @@
     if (st.owner !== 0) return { ok: false, why: 'Это чужое племя' };
     if (st.managed) return { ok: false, why: 'Этим поселением управляет ИИ' };
     if (!knows(s, 0, 'settle')) return { ok: false, why: 'Сначала изучите «Расселение»' };
+    if (capitalPop(s) < 50) return { ok: false, why: 'Сначала 50 жителей в главном поселении' };
     const founded = settlements(s).filter(x => x.owner === 0 && x.managed).length;
     if (founded >= CFG.MAX_FOUNDED) {
       return { ok: false, why: 'Основано уже ' + founded + ' из ' + CFG.MAX_FOUNDED + ' поселений' };
@@ -874,12 +922,14 @@
     st.pop -= settlers;
     const ns = makeSettlement(id, 'Поселение ' + id, 0,
       0.5 + 0.32 * Math.cos(ang), 0.5 + 0.32 * Math.sin(ang), {});
-    ns.managed = true;
+    ns.managed = knows(s, 0, 'chiefs');
     ns.vector = 'balanced';
     ns.pop = settlers;
     ns.buildings = { dwelling: 1 };
     ns.res = baseRes();
-    ns.res.food = 30; ns.res.water = 30; ns.res.wood = 40; ns.res.stone = 20;
+    ns.res.plants = 20;
+    ns.res.meat = 10;
+    ns.res.water = 30; ns.res.wood = 40; ns.res.stone = 20;
     ns.res.hide = 4;
     ns.smelt = { mastery: 0 };
     ns.insulated = 0;
@@ -983,18 +1033,25 @@
     const stoneBonus = hasTools && st.masterMode === 'pick' ? 1.3 : 1;
     const waterPerWorker = (st.buildings.well || 0) > 0 ? 6 : 4;
 
-    st.res.food += (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus * dt;
+    st.res.plants += (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus * dt;
     st.res.water += (J.water || 0) * waterPerWorker * eff * dt;
     st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * woodBonus * dt;
     st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * stoneBonus * dt;
-    if (known('fishing')) st.res.food += (J.water || 0) * 1.2 * eff * (known('netting') ? 2 : 1) * dt;
+    if (known('fishing')) st.res.meat += (J.water || 0) * 1.0 * eff * (known('netting') ? 2 : 1) * dt;
+
+    // соль: залежи на поверхности или выпаривание из воды
+    if ((J.salt || 0) > 0) {
+      const kn = knowledgeOf(s, st.owner);
+      const rate = kn.found.salt ? 0.6 : (layerExplored(kn, WATER_LAYER) ? 0.15 : 0);
+      st.res.salt += (J.salt || 0) * rate * eff * dt;
+    }
 
     if ((J.hunt || 0) > 0) {
       const n = Math.min(J.hunt, Math.floor((st.res.weapons || 0) / 2));
       if (n > 0) {
         const foodBonus = st.masterMode === 'bow' ? 1.5 : 1;
         const hideBonus = st.masterMode === 'spear' ? 1.8 : 1;
-        st.res.food += n * 1.5 * foodBonus * eff * dt;
+        st.res.meat += n * 1.5 * foodBonus * eff * dt;
         st.res.hide += n * 0.6 * hideBonus * eff * dt;
       }
     }
@@ -1101,14 +1158,29 @@
       }
     }
 
-    // потребление
+    // потребление: растительная и животная еда
     const eaters = totalPop(st);
-    st.res.food -= eaters * CFG.FOOD_PER_POP * dt;
+    const need = eaters * CFG.FOOD_PER_POP * dt;
+    let takePlants = Math.min(st.res.plants, need * 0.6);
+    let left = need - takePlants;
+    let takeMeat = Math.min(st.res.meat, left);
+    left -= takeMeat;
+    if (left > 1e-9) {
+      const morePlants = Math.min(st.res.plants - takePlants, left);
+      takePlants += morePlants;
+      left -= morePlants;
+      const moreMeat = Math.min(st.res.meat - takeMeat, left);
+      takeMeat += moreMeat;
+      left -= moreMeat;
+    }
+    st.res.plants -= takePlants;
+    st.res.meat -= takeMeat;
     st.res.water -= eaters * CFG.WATER_PER_POP * dt;
+    st.res.salt -= eaters * 0.01 * dt;
 
-    let hungry = false;
-    if (st.res.food < 0) { st.res.food = 0; hungry = true; }
+    let hungry = left > 0.001;
     if (st.res.water < 0) { st.res.water = 0; hungry = true; }
+    if (st.res.salt < 0) st.res.salt = 0;
     if (hungry) st.hungry += dt; else st.hungry = Math.max(0, st.hungry - dt * 2);
 
     // голод убивает быстро
@@ -1171,7 +1243,10 @@
 
     // счастье
     let target = 55;
-    if (st.res.food < 5) target -= 25; else if (st.res.food < 20) target -= 10;
+    if (st.res.plants + st.res.meat < 5) target -= 25;
+    else if (st.res.plants + st.res.meat < 20) target -= 10;
+    if (st.res.plants > 0 && st.res.meat > 0) target += 3;
+    if ((st.res.salt || 0) >= totalPop(st) * 0.1) target += 5;
     if (st.res.water < 5) target -= 25; else if (st.res.water < 15) target -= 10;
     if (totalPop(st) > housingOf(st)) target -= 15;
     else if (totalPop(st) >= housingOf(st)) target -= 5;
@@ -1252,6 +1327,7 @@
         }
       }
       if (layer.water) kn.found.water = true;
+      if (layer.key === 'surface' && rand(s) < 0.5) kn.found.salt = true;
       logOwner(s, cap, cap.name + ': разведка — ' + layer.name + '. ' + layer.note + '.', 'explore');
     }
   }
@@ -1263,26 +1339,26 @@
     const cap = capital(s);
     const r = rand(s);
     if (r < 0.3) {
-      if (cap.res.food > 25) {
-        cap.res.food -= 10;
+      if (cap.res.plants + cap.res.meat > 25) {
+        cap.res.plants = Math.max(0, cap.res.plants - 10);
         cap.pop += 1;
         log(s, 'Странники попросили еды и остались жить в племени. +1 житель.', 'event');
       } else {
         log(s, 'Странники прошли мимо: еды не хватило, чтобы их принять.', 'event');
       }
     } else if (r < 0.55) {
-      const loss = cap.res.food * 0.2;
-      cap.res.food -= loss;
-      log(s, 'Засуха. Потеряно еды: ' + Math.round(loss) + '.', 'event');
+      const loss = cap.res.plants * 0.2;
+      cap.res.plants -= loss;
+      log(s, 'Засуха. Потеряно растительной еды: ' + Math.round(loss) + '.', 'event');
     } else if (r < 0.78) {
-      cap.res.food += 20;
-      log(s, 'Удачная охота: запас еды пополнился.', 'event');
+      cap.res.meat += 20;
+      log(s, 'Удачная охота: запас мяса пополнился.', 'event');
     } else {
       if ((cap.res.weapons || 0) >= 2) {
         log(s, 'Хищники подходили к поселению, но охотники их отогнали.', 'event');
       } else {
-        cap.res.food = Math.max(0, cap.res.food - 10);
-        log(s, 'Хищники утащили часть припасов. Нужно оружие.', 'event');
+        cap.res.meat = Math.max(0, cap.res.meat - 10);
+        log(s, 'Хищники утащили часть мяса. Нужно оружие.', 'event');
       }
     }
   }
@@ -1312,15 +1388,16 @@
     const J = st.jobs;
     const kn = knowledgeOf(s, st.owner);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / Math.max(1, st.pop));
-    const foodRate = (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus
-      + Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * 1.5 * eff
-      + (kn.done.fishing ? (J.water || 0) * 1.2 * eff * (kn.done.netting ? 2 : 1) : 0)
-      - totalPop(st) * CFG.FOOD_PER_POP;
+    const plantsRate = (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus;
+    const meatRate = Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * 1.5 * eff * (st.masterMode === 'bow' ? 1.5 : 1)
+      + (kn.done.fishing ? (J.water || 0) * 1.0 * eff * (kn.done.netting ? 2 : 1) : 0);
+    const foodUse = totalPop(st) * CFG.FOOD_PER_POP;
     const waterPerWorker = (st.buildings.well || 0) > 0 ? 6 : 4;
     const waterFromJobs = (J.water || 0) * waterPerWorker * eff;
     const waterFromWell = 0;
     const waterUse = totalPop(st) * CFG.WATER_PER_POP;
     const waterRate = waterFromJobs + waterFromWell - waterUse;
+    const saltRate = (J.salt || 0) * (kn.found.salt ? 0.6 : (layerExplored(kn, WATER_LAYER) ? 0.15 : 0)) * eff - totalPop(st) * 0.01;
     const nextLayer = kn.explore.layer < LAYERS.length ? LAYERS[kn.explore.layer] : null;
     return {
       id: st.id,
@@ -1333,7 +1410,10 @@
       housing: housingOf(st),
       happiness: Math.round(st.happiness),
       eff: Math.round(eff * 100),
-      foodRate: r1(foodRate),
+      plantsRate: r1(plantsRate),
+      meatRate: r1(meatRate),
+      foodUse: r1(foodUse),
+      saltRate: r1(saltRate),
       waterRate: r1(waterRate),
       waterFromWell: r1(waterFromWell),
       waterFromJobs: r1(waterFromJobs),
@@ -1362,7 +1442,9 @@
       },
       copper: !!kn.found.copper,
       caps: {
-        food: resCap(st, 'food'), water: resCap(st, 'water'),
+        plants: resCap(st, 'plants'), meat: resCap(st, 'meat'),
+        food: resCap(st, 'plants') + resCap(st, 'meat'),
+        water: resCap(st, 'water'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
         ore: resCap(st, 'ore'), copper: resCap(st, 'copper'),
         hide: resCap(st, 'hide'), clothes: resCap(st, 'clothes'), shoes: resCap(st, 'shoes'),
@@ -1418,10 +1500,18 @@
     s.chronicle = raw.chronicle || [];
     s.nextEvent = raw.nextEvent != null ? raw.nextEvent : 9;
     s.scout = raw.scout || null;
+    s.relations = raw.relations || {};
+    if (!s.relations[0]) {
+      s.relations = {};
+      for (let a = 0; a <= 5; a++) {
+        s.relations[a] = {};
+        for (let b = 0; b <= 5; b++) s.relations[a][b] = a === b ? 100 : 50;
+      }
+    }
     s.planet = raw.planet;
     for (const st of s.planet.settlements) {
       st.res = Object.assign(baseRes(), st.res || {});
-      st.jobs = Object.assign({ food: 0, water: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smelter: 0 }, st.jobs || {});
+      st.jobs = Object.assign({ food: 0, water: 0, salt: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smith: 0, smelter: 0 }, st.jobs || {});
       delete st.jobs.mine;
       st.buildings = st.buildings || {};
       delete st.buildings.mine;
@@ -1466,6 +1556,7 @@
     settlements, settlement, capital, capitalOf,
     knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,
     startScout, stopScout, canFound, found,
+    relation, changeRelation,
     eraGoals, eraReady, checkEra,
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,

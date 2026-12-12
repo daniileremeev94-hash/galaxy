@@ -19,9 +19,9 @@ function runUntil(s, cond, maxHours, label) {
   assert.ok(cond(), 'не дождались: ' + label + ' (день ' + s.day + ')');
 }
 
-// 1. Старт: планета и два поселения
+// 1. Старт: планета и племена
 const s = T.create('test-tribe');
-assert.equal(T.settlements(s).length, 2, 'на планете два поселения');
+assert.equal(T.settlements(s).length, 6, 'на планете игрок и 5 соседей');
 assert.equal(own(s).owner, 0, 'первое поселение игрока');
 assert.equal(own(s).pop, 8, 'стартовое население');
 assert.equal(T.housingOf(own(s)), 8, 'стартовое жильё');
@@ -37,7 +37,7 @@ assert.ok(total <= own(s).pop, 'работы не больше населени�
 setJobs(s, { food: 3, water: 1, wood: 1, stone: 1, tanner: 1, explore: 1 });
 T.tick(s, 24);
 for (const k in own(s).res) assert.ok(own(s).res[k] >= -1e-6, 'ресурс ушёл в минус: ' + k);
-assert.ok(own(s).res.food > 0, 'еда закончилась за сутки');
+assert.ok(own(s).res.plants + own(s).res.meat > 0, 'еда закончилась за сутки');
 assert.ok(own(s).res.water > 0, 'вода закончилась за сутки');
 
 // 3a. На старте колодца нет: вода только от водовозов
@@ -240,9 +240,10 @@ function huntPerHour(mode) {
   T.normalizeJobs(t, st);
   st.masterMode = mode;
   st.res.hide = 0;
-  st.res.food = 50;
+  st.res.plants = 50;
+  st.res.meat = 20;
   T.tick(t, 1);
-  return { food: st.res.food, hide: st.res.hide };
+  return { food: st.res.meat, hide: st.res.hide };
 }
 const bowHunt = huntPerHour('bow');
 const spearHunt = huntPerHour('spear');
@@ -271,9 +272,9 @@ assert.ok(own(s).res.tools > toolsBefore, 'кузнец куёт инструм�
 assert.ok(Number.isInteger(own(s).res.tools), 'инструменты считаются целыми');
 assert.ok(own(s).res.copper < 12, 'ковка тратит медь');
 
-const capBeforeDishes = T.resCap(own(s), 'food');
+const capBeforeDishes = T.resCap(own(s), 'plants');
 own(s).res.dishes = 10;
-assert.ok(T.resCap(own(s), 'food') > capBeforeDishes, 'посуда повышает лимит еды');
+assert.ok(T.resCap(own(s), 'plants') > capBeforeDishes, 'посуда повышает лимит еды');
 
 // 13e. Монеты: кузнец чеканит, жители покупают одежду и обувь
 T.myKnowledge(s).done.coins = true;
@@ -306,26 +307,34 @@ trMe.res.fcoins = 0;
 assert.ok(T.trade(tr, 2, 'wood', 10, 'sell').ok, 'продали дерево соседу');
 assert.equal(trMe.res.fcoins, 10, 'получили чужие монеты');
 assert.equal(trMe.res.wood, 30, 'дерево ушло');
-trMe.res.food = 40;
-trAi.res.food = 40;
-assert.ok(T.trade(tr, 2, 'food', 10, 'buy').ok, 'купили еду у соседа');
-assert.equal(trMe.res.food, 50, 'еда пришла');
+trMe.res.meat = 20;
+trAi.res.meat = 40;
+assert.ok(T.trade(tr, 2, 'meat', 5, 'buy').ok, 'купили мясо у соседа');
+assert.equal(trMe.res.meat, 25, 'мясо пришло');
 assert.ok(trMe.res.fcoins < 10, 'чужие монеты потрачены');
 
-// 13g. Новое поселение: основание при заполненном жилье
+// 13g. Новое поселение: сначала 50 жителей и «Расселение», затем вожди
 const nw = T.create('new-settle');
 const nwOwn = own(nw);
 nwOwn.pop = 8;
-assert.equal(T.canFound(nw, 1).ok, false, 'без «Расселения» поселение не основать');
+nwOwn.buildings.dwelling = 2;
 T.myKnowledge(nw).done.settle = true;
+assert.equal(T.ideaKnown(nw, 'settle', 0), false, 'до 50 жителей расселение скрыто');
+assert.equal(T.canFound(nw, 1).ok, false, 'без 50 жителей поселение не основать');
+nwOwn.pop = 50;
+nwOwn.buildings.dwelling = 13;
+assert.equal(T.ideaKnown(nw, 'settle', 0), true, 'при 50 жителях расселение открывается');
 assert.ok(T.canFound(nw, 1).ok, 'при заполненном жилье можно основать поселение');
 const founded = T.found(nw, 1);
 assert.ok(founded.ok, 'поселение основано');
 const ns = T.settlement(nw, founded.id);
 assert.ok(ns, 'новое поселение на планете');
-assert.equal(ns.managed, true, 'новым поселением управляет ИИ');
+assert.equal(ns.managed, false, 'без вождей поселением управляет игрок');
 assert.equal(ns.owner, 0, 'поселение наше');
 assert.equal(ns.smelt.mastery, 0, 'плавка в новом поселении не освоена');
+// изучаем вождей — новое поселение можно передать ИИ
+T.myKnowledge(nw).done.chiefs = true;
+ns.managed = true;
 T.tick(nw, 24);
 assert.ok(T.assignedWorkers(ns) > 0, 'ИИ назначил работы в новом поселении');
 ns.vector = 'build';
@@ -333,12 +342,14 @@ T.tick(nw, 4);
 assert.ok((ns.jobs.wood || 0) + (ns.jobs.stone || 0) > 0, 'вектор «Стройка» влияет на работы');
 
 // 13g2. Всего можно основать только два поселения
-nwOwn.pop = 8;
-nwOwn.buildings.dwelling = 2;
+nwOwn.pop = 50;
+nwOwn.buildings.dwelling = 13;
 const second = T.found(nw, 1);
 assert.ok(second.ok, 'второе поселение основано');
-nwOwn.pop = 8;
-nwOwn.buildings.dwelling = 2;
+const ns2 = T.settlement(nw, second.id);
+ns2.managed = true;
+nwOwn.pop = 50;
+nwOwn.buildings.dwelling = 13;
 assert.equal(T.canFound(nw, 1).ok, false, 'третье поселение основать нельзя');
 assert.ok(T.canFound(nw, 1).why.indexOf('2 из 2') >= 0, 'видно лимит поселений');
 
@@ -366,11 +377,14 @@ T.myKnowledge(era).done.copperSmelt = true;
 T.myKnowledge(era).done.copperForging = true;
 T.myKnowledge(era).done.coins = true;
 T.myKnowledge(era).done.settle = true;
-eraSt.pop = 8;
+T.myKnowledge(era).done.chiefs = true;
+eraSt.pop = 50;
+eraSt.buildings.dwelling = 13;
 T.found(era, 1);
-eraSt.pop = 8;
+eraSt.pop = 50;
+eraSt.buildings.dwelling = 13;
 T.found(era, 1);
-for (const x of T.settlements(era)) if (x.owner === 0) x.pop = 12;
+for (const x of T.settlements(era)) if (x.owner === 0) x.pop = 20;
 assert.equal(T.eraReady(era), true, 'цели эпохи выполнены');
 T.tick(era, 1);
 assert.equal(era.era, 1, 'наступила эпоха Металлов');
@@ -431,25 +445,26 @@ T.setBuildWorkers(s, 1, 2);
 runUntil(s, () => !own(s).build, 40, 'жилище построено');
 assert.ok(T.housingOf(own(s)) > before, 'жильё выросло');
 
-// 16. Поселение ограничено: 12 жилищ = 48 мест
+// 16. Поселение ограничено: 15 жилищ = 60 мест
 const cap30 = own(s);
-cap30.buildings.dwelling = 12;
-cap30.pop = 48;
+cap30.buildings.dwelling = 15;
+cap30.pop = 60;
 cap30.children = [];
-assert.equal(T.housingOf(cap30), 48, '12 жилищ = 48 мест');
+assert.equal(T.housingOf(cap30), 60, '15 жилищ = 60 мест');
 assert.equal(T.canBuild(s, 1, 'dwelling').ok, false, 'сверх лимита планеты жилище не строят');
 
 // 17. Лимиты ресурсов жёсткие (склад + посуда)
 const dishesBonus = Math.min(20, (own(s).res.dishes || 0));
-assert.ok(T.resCap(own(s), 'food') <= 60 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + dishesBonus + 1e-9,
+assert.ok(T.resCap(own(s), 'plants') <= 60 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + dishesBonus + 1e-9,
   'лимит еды не раздувается сверх склада и посуды');
 T.tick(s, 24 * 3);
-assert.ok(own(s).res.food <= T.resCap(own(s), 'food') + 1e-6, 'еда не выше лимита');
+assert.ok(own(s).res.plants <= T.resCap(own(s), 'plants') + 1e-6, 'еда не выше лимита');
 
 // 18. Голод убивает быстро
 const hungry = T.create('starve');
 const hst = own(hungry);
-hst.res.food = 0;
+hst.res.plants = 0;
+hst.res.meat = 0;
 hst.res.water = 0;
 for (const j of T.JOBS) hst.jobs[j.key] = 0;
 const popBefore = hst.pop;
@@ -464,9 +479,9 @@ let nj = 0;
 for (const j of T.JOBS) nj += nb.jobs[j.key] || 0;
 assert.ok(nb.pop > 0, 'сосед жив');
 assert.ok(nj > 0, 'ИИ распределяет работы');
-assert.ok(nb.res.food > 0, 'ИИ не морит голодом');
+assert.ok(nb.res.plants + nb.res.meat > 0, 'ИИ не морит голодом');
 assert.ok((nb.buildings.dwelling || 0) >= 2, 'ИИ построил новое жильё');
-assert.ok(T.settlement(ai, 1).res.food > 0, 'ваше племя не пострадало от ИИ');
+assert.ok(T.settlement(ai, 1).res.plants + T.settlement(ai, 1).res.meat > 0, 'ваше племя не пострадало от ИИ');
 assert.ok(!ai.chronicle.some(c => c.text.indexOf('Соседнее племя') === 0),
   'в хронике нет событий чужого племени');
 
@@ -507,7 +522,7 @@ assert.ok(overTotal <= T.settlement(overS, 1).pop, 'после загрузки 
 const raw = JSON.parse(JSON.stringify(T.serialize(s)));
 const s2 = T.deserialize(raw);
 assert.ok(s2, 'состояние загрузилось');
-assert.equal(T.settlements(s2).length, 2, 'поселения после загрузки');
+assert.equal(T.settlements(s2).length, T.settlements(s).length, 'поселения после загрузки');
 assert.equal(T.settlement(s2, 1).pop, own(s).pop, 'население после загрузки');
 assert.equal(T.knows(s2, 0, 'copperSmelt'), true, 'технологии игрока после загрузки');
 assert.equal(T.knowledgeOf(s2, 0).explore.layer, T.myKnowledge(s).explore.layer, 'разведка после загрузки');
