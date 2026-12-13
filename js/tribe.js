@@ -35,9 +35,9 @@
 
   // скорости добычи: медленные, чтобы запасы приходилось копить
   const RATES = {
-    food: 2, meatFromFood: 0.2, water: 4, waterWell: 6,
-    wood: 1.2, stone: 1, huntMeat: 1.2, huntHide: 0.5, fish: 0.8,
-    saltDeposit: 0.5, saltWater: 0.12
+    food: 2.4, meatFromFood: 0.25, water: 4.5, waterWell: 6.5,
+    wood: 1.2, stone: 1, huntMeat: 1.3, huntHide: 0.55, fish: 0.9,
+    saltDeposit: 0.5, saltWater: 0.12, farm: 1.6
   };
 
   const SEASONS = [
@@ -54,6 +54,7 @@
     wood:    { name: 'Дерево',      icon: '🌲', unit: 'ед' },
     stone:   { name: 'Камень',      icon: '⛰', unit: 'ед' },
     salt:    { name: 'Соль',        icon: '🧂', unit: 'ед' },
+    hoe:     { name: 'Мотыга',      icon: '🪏', unit: 'шт' },
     hide:    { name: 'Шкура',      icon: '🟫', unit: 'ед' },
     leather: { name: 'Кожа',       icon: '🟤', unit: 'ед' },
     clothes: { name: 'Одежда',     icon: '🧵', unit: 'шт' },
@@ -71,12 +72,14 @@
   // Базовые лимиты склада. Склад повышает их в полтора раза за штуку.
   const CAPS = {
     plants: 80, meat: 60, water: 80, wood: 120, stone: 120, salt: 40, hide: 40, leather: 40,
+    hoe: 20,
     ore: 120, copper: 60, coins: 1000, fcoins: 1000, scrap: 20, clothes: 40, shoes: 30,
     weapons: 30, tools: 30, dishes: 30
   };
 
   const JOBS = [
     { key: 'food',     name: 'Собирательство', icon: '🌿', fixed: Infinity },
+    { key: 'farm',     name: 'Земледелие',     icon: '🌾', fixed: Infinity, building: 'farm' },
     { key: 'water',    name: 'Вода',           icon: '💧', fixed: Infinity },
     { key: 'salt',     name: 'Соль',           icon: '🧂', fixed: Infinity },
     { key: 'wood',     name: 'Дерево',         icon: '🌲', fixed: Infinity },
@@ -97,6 +100,7 @@
     tanner:    { key: 'tanner',    name: 'Кожевня',   icon: '🟫', cost: { wood: 15, stone: 5 },  base: 8,  max: 1 },
     workshop:  { key: 'workshop',  name: 'Мастерская', icon: '🛠', cost: { wood: 20, stone: 10 }, base: 10, max: 1 },
     well:      { key: 'well',      name: 'Колодец',   icon: '💧', cost: { wood: 10, stone: 10 }, base: 6,  max: 1, tech: 'wellDig' },
+    farm:      { key: 'farm',      name: 'Поле',      icon: '🌾', cost: { wood: 8, stone: 4 },  base: 5,  max: 3, tech: 'farming' },
     warehouse: { key: 'warehouse', name: 'Склад',     icon: '📦', cost: { wood: 20, stone: 10 }, base: 8,  max: 4, tech: 'storage' },
     smelter:   { key: 'smelter',   name: 'Плавильня', icon: '🔥', cost: { wood: 30, stone: 40 }, base: 10, max: 1, tech: 'copperSmelt' },
     kuznya:    { key: 'kuznya',    name: 'Кузня',     icon: '🔨', cost: { wood: 25, stone: 20, copper: 6 }, base: 10, max: 1, tech: 'copperForging' },
@@ -126,6 +130,20 @@
       cost: { hide: 8, wood: 5 }, hours: 4,
       desc: 'Кожевник даёт больше одежды из той же кожи.',
       reason: 'С охоты пошла кожа'
+    },
+    hoe: {
+      key: 'hoe', name: 'Мотыга', icon: '🪏', era: 0,
+      tier: 1, type: 'work',
+      cost: { wood: 6, stone: 4 }, hours: 3,
+      desc: 'Мастер делает мотыги. Без мотыг земледелие невозможно.',
+      reason: 'Землю палкой не вскопаешь'
+    },
+    farming: {
+      key: 'farming', name: 'Земледелие', icon: '🌾', era: 0,
+      tier: 2, type: 'build', needs: 'hoe',
+      cost: { wood: 10, stone: 5 }, hours: 5,
+      desc: 'Открывает поле: земледельцы выращивают растительную еду. Примитивно, без окультуривания.',
+      reason: 'Собирательство не прокормит большое племя'
     },
     storage: {
       key: 'storage', name: 'Склад', icon: '📦', era: 0,
@@ -338,7 +356,7 @@
 
   // ---------- создание ----------
   function baseRes() {
-    return { plants: 40, meat: 20, water: 40, wood: 30, stone: 20, salt: 0, hide: 0, leather: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, coins: 0, fcoins: 0, scrap: 0, dishes: 0 };
+    return { plants: 40, meat: 20, water: 40, wood: 30, stone: 20, salt: 0, hoe: 0, hide: 0, leather: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, coins: 0, fcoins: 0, scrap: 0, dishes: 0 };
   }
 
   function makeSettlement(id, name, owner, x, y, opts) {
@@ -354,7 +372,7 @@
       housing: 0,
       happiness: 60,
       res: Object.assign(baseRes(), opts.res || {}),
-      jobs: Object.assign({ food: 0, water: 0, salt: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, mine: 0, smith: 0, smelter: 0 }, opts.jobs || {}),
+      jobs: Object.assign({ food: 0, farm: 0, water: 0, salt: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, mine: 0, smith: 0, smelter: 0 }, opts.jobs || {}),
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
       insulated: 0,
@@ -375,9 +393,9 @@
 
   function create(seed) {
     const own = makeSettlement(1, 'Наше племя', 0, 0.42, 0.58, {
-      pop: 8,
-      buildings: { dwelling: 2, tanner: 1, workshop: 1 },
-      jobs: { food: 2, water: 1, wood: 1, stone: 1, tanner: 1, explore: 1 }
+      pop: 12,
+      buildings: { dwelling: 3, tanner: 1, workshop: 1 },
+      jobs: { food: 3, water: 2, wood: 1, stone: 1, tanner: 1, explore: 1 }
     });
     const neighbors = [];
     const names = ['Племя Красной реки', 'Лесное племя', 'Племя Серых скал', 'Речное племя', 'Племя Холма'];
@@ -717,6 +735,7 @@
     if (!(st.buildings.smelter > 0) && knows(s, st.owner, 'copperSmelt') && st.res.wood > 30) list.push('smelter');
     if (!(st.buildings.kuznya > 0) && knows(s, st.owner, 'copperForging') && (st.res.copper || 0) > 6) list.push('kuznya');
     if (!(st.buildings.mine > 0) && knows(s, st.owner, 'mining') && totalPop(st) >= 8) list.push('mine');
+    if (!(st.buildings.farm > 0) && knows(s, st.owner, 'farming')) list.push('farm');
     if (st.res.wood > resCap(st, 'wood') * 0.85 && (st.buildings.warehouse || 0) < 2) list.push('warehouse');
     for (const key of list) {
       if (canBuild(s, st.id, key).ok) { startBuild(s, st.id, key); return; }
@@ -775,6 +794,11 @@
       // стройматериалы важнее науки: без них племя не растёт
       if (free >= 1 && st.res.wood < resCap(st, 'wood')) take('wood', Math.min(free, 1));
       if (free >= 1 && st.res.stone < 60) take('stone', Math.min(free, 1));
+
+      // земледелие: если есть поле и мотыги
+      if (free >= 1 && (st.buildings.farm || 0) > 0 && (st.res.hoe || 0) > 0) {
+        take('farm', Math.min(free, 2));
+      }
 
       // оружие и охота
       if (kn.done.bowSpear && (st.buildings.workshop || 0) > 0 &&
@@ -1085,6 +1109,13 @@
     const waterPerWorker = (st.buildings.well || 0) > 0 ? RATES.waterWell : RATES.water;
 
     st.res.plants += (J.food || 0) * RATES.food * eff * (winter ? 0.5 : 1) * toolBonus * dt;
+    // земледелие: без мотыг — почти ничего, с мотыгами — стабильный урожай
+    if ((J.farm || 0) > 0 && (st.buildings.farm || 0) > 0) {
+      const hoes = Math.min(J.farm, Math.floor(st.res.hoe || 0));
+      const bare = Math.max(0, (J.farm || 0) - hoes);
+      st.res.plants += hoes * RATES.farm * eff * (winter ? 0 : 1) * dt;
+      st.res.plants += bare * 0.3 * eff * (winter ? 0 : 1) * dt;
+    }
     // собирательство даёт и немного живности: яйца, мелкая дичь
     st.res.meat += (J.food || 0) * RATES.meatFromFood * eff * (winter ? 0.5 : 1) * dt;
     st.res.water += (J.water || 0) * waterPerWorker * eff * dt;
@@ -1134,7 +1165,13 @@
 
     if ((J.master || 0) > 0) {
       const n = J.master;
-      if (st.masterMode === 'axe' || st.masterMode === 'pick' || st.masterMode === 'knife') {
+      if (st.masterMode === 'hoe' && known('hoe')) {
+        const wood = Math.min(st.res.wood, n * 0.4 * dt);
+        const stone = Math.min(st.res.stone, n * 0.3 * dt);
+        st.res.wood -= wood;
+        st.res.stone -= stone;
+        addWhole(st, 'hoe', n * 0.5 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.7 * dt)));
+      } else if (st.masterMode === 'axe' || st.masterMode === 'pick' || st.masterMode === 'knife') {
         const wood = Math.min(st.res.wood, n * 0.5 * dt);
         const stone = Math.min(st.res.stone, n * 0.4 * dt);
         st.res.wood -= wood;
@@ -1446,7 +1483,13 @@
     const J = st.jobs;
     const kn = knowledgeOf(s, st.owner);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / Math.max(1, st.pop));
-    const plantsRate = (J.food || 0) * RATES.food * eff * (winter ? 0.5 : 1) * toolBonus;
+    const plantsRate = (J.food || 0) * RATES.food * eff * (winter ? 0.5 : 1) * toolBonus
+      + (() => {
+        const f = J.farm || 0;
+        if (f <= 0 || !(st.buildings.farm > 0)) return 0;
+        const hoes = Math.min(f, Math.floor(st.res.hoe || 0));
+        return (hoes * RATES.farm + (f - hoes) * 0.3) * eff * (winter ? 0 : 1);
+      })();
     const meatRate = Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * RATES.huntMeat * eff * (st.masterMode === 'bow' ? 1.5 : 1)
       + (J.food || 0) * RATES.meatFromFood * eff
       + (kn.done.fishing ? (J.water || 0) * RATES.fish * eff * (kn.done.netting ? 2 : 1) : 0);
@@ -1505,6 +1548,7 @@
         plants: resCap(st, 'plants'), meat: resCap(st, 'meat'),
         food: resCap(st, 'plants') + resCap(st, 'meat'),
         water: resCap(st, 'water'), salt: resCap(st, 'salt'),
+        hoe: resCap(st, 'hoe'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
         ore: resCap(st, 'ore'), copper: resCap(st, 'copper'),
         coins: resCap(st, 'coins'), fcoins: resCap(st, 'fcoins'),
@@ -1574,7 +1618,7 @@
     s.planet = raw.planet;
     for (const st of s.planet.settlements) {
       st.res = Object.assign(baseRes(), st.res || {});
-      st.jobs = Object.assign({ food: 0, water: 0, salt: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smith: 0, smelter: 0 }, st.jobs || {});
+      st.jobs = Object.assign({ food: 0, farm: 0, water: 0, salt: 0, wood: 0, stone: 0, hunt: 0, tanner: 0, master: 0, explore: 0, research: 0, nuggets: 0, smith: 0, smelter: 0 }, st.jobs || {});
       delete st.jobs.mine;
       st.buildings = st.buildings || {};
       delete st.buildings.mine;

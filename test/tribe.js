@@ -23,8 +23,8 @@ function runUntil(s, cond, maxHours, label) {
 const s = T.create('test-tribe');
 assert.equal(T.settlements(s).length, 6, 'на планете игрок и 5 соседей');
 assert.equal(own(s).owner, 0, 'первое поселение игрока');
-assert.equal(own(s).pop, 8, 'стартовое население');
-assert.equal(T.housingOf(own(s)), 8, 'стартовое жильё');
+assert.equal(own(s).pop, 12, 'стартовое население');
+assert.equal(T.housingOf(own(s)), 12, 'стартовое жильё');
 assert.equal(s.era, 0, 'старт в эпохе племени');
 
 // 2. Ползунки не превышают население
@@ -399,6 +399,37 @@ eraSt.res.wood = 40;
 eraSt.res.stone = 40;
 assert.ok(T.canBuild(era, 1, 'mine').ok, 'с горным делом шахту можно строить');
 
+// 13j2. Земледелие: мотыга → поле → урожай
+const farm = T.create('farm-test');
+const farmSt = own(farm);
+assert.equal(T.ideaKnown(farm, 'farming', 0), false, 'без мотыги земледелие скрыто');
+T.myKnowledge(farm).done.hoe = true;
+assert.equal(T.ideaKnown(farm, 'farming', 0), true, 'с мотыгой земледелие видно');
+T.myKnowledge(farm).done.farming = true;
+assert.equal(T.jobCap(farm, own(farm), 'farm'), 0, 'без поля земледельцы не работают');
+farmSt.buildings.farm = 1;
+farmSt.res.hoe = 2;
+for (const j of T.JOBS) farmSt.jobs[j.key] = 0;
+farmSt.jobs.farm = 2;
+T.normalizeJobs(farm, farmSt);
+farmSt.res.plants = 50;
+farmSt.res.meat = 50;
+T.tick(farm, 2);
+assert.ok(farmSt.res.plants > 40, 'поле удерживает растительную еду');
+
+const farmNo = T.create('farm-no-hoe');
+const fnSt = own(farmNo);
+fnSt.buildings.farm = 1;
+fnSt.res.hoe = 0;
+for (const j of T.JOBS) fnSt.jobs[j.key] = 0;
+fnSt.jobs.farm = 2;
+T.normalizeJobs(farmNo, fnSt);
+fnSt.res.plants = 50;
+fnSt.res.meat = 50;
+T.tick(farmNo, 2);
+assert.ok(fnSt.res.plants > 40, 'без мотыг поле тоже что-то даёт');
+assert.ok(farmSt.res.plants > fnSt.res.plants, 'с мотыгами урожай выше');
+
 // 13k. Шахта даёт руду из недр, бронза ускоряет добычу
 const mineT = T.create('mine-test');
 const mineSt = own(mineT);
@@ -511,7 +542,7 @@ T.setJob(book, 1, 'food', 8);
 let booked = bst.build.workers;
 for (const j of T.JOBS) booked += bst.jobs[j.key] || 0;
 assert.ok(booked <= bst.pop, 'люди не задвоены: занято ' + booked + ' из ' + bst.pop);
-assert.equal(bst.jobs.food, 7, 'свободный человек остаётся на стройке');
+assert.equal(bst.jobs.food, 8, 'работу можно увеличить в пределах свободных');
 
 // 22. Загрузка нормализует перегруженные работы
 const over = T.serialize(T.create('over-jobs'));

@@ -159,11 +159,10 @@
         const rate = k === 'plants' ? sn.plantsRate : k === 'meat' ? sn.meatRate
           : k === 'salt' ? sn.saltRate : k === 'water' ? sn.waterRate : null;
         const cap = sn.caps[k];
-        const kn = T.myKnowledge(state);
-        let hidden = false;
-        if ((k === 'ore' || k === 'copper') && v <= 0 && !kn.found.copper) hidden = true;
-        if (k === 'coins' && v <= 0 && !T.knows(state, 0, 'coins')) hidden = true;
-        if ((k === 'fcoins' || k === 'scrap' || k === 'dishes' || k === 'salt') && v <= 0 && !rate) hidden = true;
+        const always = k === 'plants' || k === 'meat' || k === 'water' || k === 'wood' || k === 'stone';
+        let hidden = v <= 0 && !always;
+        if (k === 'ore' || k === 'copper') hidden = v <= 0;
+        if (k === 'coins') hidden = v <= 0;
         if (hidden) continue;
         let tip = '';
         if (k === 'water') {
@@ -264,18 +263,25 @@
         '</div></div>';
     }
 
-    if ((st.buildings.workshop || 0) > 0) {
+      if ((st.buildings.workshop || 0) > 0) {
       const canBow = T.knows(s, 0, 'bowSpear');
+      const canTools = T.knows(s, 0, 'stoneTools');
+      const canHoe = T.knows(s, 0, 'hoe');
       html += '<div class="tr-craft">' +
         '<div class="tr-craft-top"><span>🛠 Мастерская</span><b>' + (st.jobs.master || 0) + '</b></div>' +
         '<div class="tr-modes">' +
         '<button class="tr-mode' + (st.masterMode === 'spear' ? ' on' : '') + '" data-mode="spear" title="Копьё: охота даёт больше кожи">Копьё</button>' +
         '<button class="tr-mode' + (st.masterMode === 'bow' ? ' on' : '') + '" data-mode="bow"' +
         (canBow ? ' title="Лук: охота даёт +50% мяса"' : ' disabled title="Сначала изучите лук"') + '>Лук</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'hoe' ? ' on' : '') + '" data-mode="hoe"' +
+        (canHoe ? ' title="Мотыга для земледелия"' : ' disabled title="Сначала изучите мотыгу"') + '>Мотыга</button>' +
         '</div><div class="tr-modes">' +
-        '<button class="tr-mode' + (st.masterMode === 'axe' ? ' on' : '') + '" data-mode="axe" title="Топор: +30% дерева">Топор</button>' +
-        '<button class="tr-mode' + (st.masterMode === 'pick' ? ' on' : '') + '" data-mode="pick" title="Кирка: +30% камня">Кирка</button>' +
-        '<button class="tr-mode' + (st.masterMode === 'knife' ? ' on' : '') + '" data-mode="knife" title="Нож: +30% кожевнику">Нож</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'axe' ? ' on' : '') + '" data-mode="axe"' +
+        (canTools ? ' title="Топор: +30% дерева"' : ' disabled title="Сначала изучите каменные инструменты"') + '>Топор</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'pick' ? ' on' : '') + '" data-mode="pick"' +
+        (canTools ? ' title="Кирка: +30% камня"' : ' disabled title="Сначала изучите каменные инструменты"') + '>Кирка</button>' +
+        '<button class="tr-mode' + (st.masterMode === 'knife' ? ' on' : '') + '" data-mode="knife"' +
+        (canTools ? ' title="Нож: +30% кожевнику"' : ' disabled title="Сначала изучите каменные инструменты"') + '>Нож</button>' +
         '</div></div>';
     }
 
@@ -490,15 +496,18 @@
         return '🟫 ' + m + (T.knows(s, 0, 'tanning') ? ' · дубление: +50%' : '') +
           (st.masterMode === 'knife' && (st.res.tools || 0) > 0 ? ' · нож: +30%' : '');
       }
+      case 'farm': return '🌾 поле + мотыга: до 1.6 растительной еды с человека (зимой 0)';
+      case 'hoe': return '🪏 мотыга для земледелия · дерево + камень';
       case 'master': {
         const m = {
           bow: '🏹 лук: охота +50% мяса',
           spear: '🏹 копьё: охота +80% кожи',
           axe: '🪓 топор: +30% дерева',
           pick: '⛏ кирка: +30% камня',
-          knife: '🔪 нож: +30% кожевнику'
+          knife: '🔪 нож: +30% кожевнику',
+          hoe: '🪏 мотыга для поля'
         }[st.masterMode] || '';
-        return m + (st.masterMode === 'spear' || st.masterMode === 'bow'
+        return m + (st.masterMode === 'spear' || st.masterMode === 'bow' || st.masterMode === 'hoe'
           ? ' (дерево)' : ' (дерево + камень)');
       }
       case 'smith': {
@@ -1006,7 +1015,7 @@
     // структурные изменения
     const lSig = [selectedId, st && st.build ? st.build.key : '-',
       st ? JSON.stringify(st.buildings) : '-',
-      st ? ['ore', 'copper', 'coins', 'fcoins', 'dishes', 'salt', 'leather', 'shoes']
+      st ? ['ore', 'copper', 'coins', 'fcoins', 'dishes', 'salt', 'leather', 'shoes', 'hoe']
         .map(k => (st.res[k] || 0) > 0 ? 1 : 0).join('') : ''].join('|');
     if (lSig !== leftSig) { leftSig = lSig; renderLeft(); }
 
