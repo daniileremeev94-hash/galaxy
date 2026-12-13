@@ -473,14 +473,14 @@
 
   function jobInfo(s, st, key) {
     switch (key) {
-      case 'food': return '🌿 до 3/ч с человека (зимой меньше)';
-      case 'salt': return '🧂 залежи 0.6/ч, выпаривание из воды 0.15/ч';
+      case 'food': return '🌿 до 2/ч еды и 0.2/ч мяса с человека (зимой меньше)';
+      case 'salt': return '🧂 залежи 0.5/ч, выпаривание из воды 0.12/ч';
       case 'water': {
-        const well = (st.buildings.well || 0) > 0 ? ' · колодец даёт +4/ч сам' : '';
+        const well = (st.buildings.well || 0) > 0 ? ' · колодец: 6/ч с человека' : ' · колодец ускорит';
         return '💧 до 4/ч с человека' + well;
       }
-      case 'wood': return '🌲 до 2/ч с человека';
-      case 'stone': return '⛰ до 1.5/ч с человека';
+      case 'wood': return '🌲 до 1.2/ч с человека';
+      case 'stone': return '⛰ до 1/ч с человека';
       case 'hunt': {
         const armed = T.knows(s, 0, 'bowSpear') ? 'лук/копьё' : 'копьё';
         return '🏹 охота доступна сразу · с оружием (' + armed + ') сильнее';

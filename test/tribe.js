@@ -186,9 +186,12 @@ assert.ok(own(s).res.wood < 20 && own(s).res.hide < 10, 'утепление ст
 
 // 13a. Колодец: после идеи строится, но сам без людей воды не даёт
 T.myKnowledge(s).done.wellDig = true;
+own(s).res.wood = Math.max(own(s).res.wood, 20);
+own(s).res.stone = Math.max(own(s).res.stone, 20);
+setJobs(s, { food: 3, water: 1 });
 assert.ok(T.canBuild(s, 1, 'well').ok, 'после идеи колодец можно строить');
 assert.ok(T.startBuild(s, 1, 'well').ok, 'стройка колодца началась');
-T.setBuildWorkers(s, 1, 2);
+T.setBuildWorkers(s, 1, 1);
 runUntil(s, () => !own(s).build, 40, 'колодец построен');
 assert.equal(T.settlementSnapshot(s, own(s)).waterFromWell, 0, 'колодец сам воды не даёт');
 assert.ok(own(s).buildings.well > 0, 'колодец построен');
@@ -455,7 +458,7 @@ assert.equal(T.canBuild(s, 1, 'dwelling').ok, false, 'сверх лимита п
 
 // 17. Лимиты ресурсов жёсткие (склад + посуда)
 const dishesBonus = Math.min(20, (own(s).res.dishes || 0));
-assert.ok(T.resCap(own(s), 'plants') <= 60 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + dishesBonus + 1e-9,
+assert.ok(T.resCap(own(s), 'plants') <= 80 * (1 + 0.5 * (own(s).buildings.warehouse || 0)) + dishesBonus + 1e-9,
   'лимит еды не раздувается сверх склада и посуды');
 T.tick(s, 24 * 3);
 assert.ok(own(s).res.plants <= T.resCap(own(s), 'plants') + 1e-6, 'еда не выше лимита');

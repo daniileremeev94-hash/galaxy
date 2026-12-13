@@ -33,6 +33,13 @@
     { key: 'metals', name: 'Металлы', icon: '🟠', note: 'Недра и медь' }
   ];
 
+  // скорости добычи: медленные, чтобы запасы приходилось копить
+  const RATES = {
+    food: 2, meatFromFood: 0.2, water: 4, waterWell: 6,
+    wood: 1.2, stone: 1, huntMeat: 1.2, huntHide: 0.5, fish: 0.8,
+    saltDeposit: 0.5, saltWater: 0.12
+  };
+
   const SEASONS = [
     { key: 'summer', name: 'Лето', icon: '☀️' },
     { key: 'autumn', name: 'Осень', icon: '🍂' },
@@ -63,9 +70,9 @@
 
   // Базовые лимиты склада. Склад повышает их в полтора раза за штуку.
   const CAPS = {
-    plants: 60, meat: 40, water: 60, wood: 80, stone: 80, salt: 40, hide: 30, leather: 30,
-    ore: 100, copper: 50, coins: 300, fcoins: 300, scrap: 20, clothes: 30, shoes: 20,
-    weapons: 20, tools: 20, dishes: 20
+    plants: 80, meat: 60, water: 80, wood: 120, stone: 120, salt: 40, hide: 40, leather: 40,
+    ore: 120, copper: 60, coins: 1000, fcoins: 1000, scrap: 20, clothes: 40, shoes: 30,
+    weapons: 30, tools: 30, dishes: 30
   };
 
   const JOBS = [
@@ -1075,20 +1082,20 @@
     const J = st.jobs;
     const woodBonus = hasTools && st.masterMode === 'axe' ? 1.3 : 1;
     const stoneBonus = hasTools && st.masterMode === 'pick' ? 1.3 : 1;
-    const waterPerWorker = (st.buildings.well || 0) > 0 ? 6 : 4;
+    const waterPerWorker = (st.buildings.well || 0) > 0 ? RATES.waterWell : RATES.water;
 
-    st.res.plants += (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus * dt;
+    st.res.plants += (J.food || 0) * RATES.food * eff * (winter ? 0.5 : 1) * toolBonus * dt;
     // собирательство даёт и немного живности: яйца, мелкая дичь
-    st.res.meat += (J.food || 0) * 0.35 * eff * (winter ? 0.5 : 1) * dt;
+    st.res.meat += (J.food || 0) * RATES.meatFromFood * eff * (winter ? 0.5 : 1) * dt;
     st.res.water += (J.water || 0) * waterPerWorker * eff * dt;
-    st.res.wood += (J.wood || 0) * 2 * eff * (winter ? 0.8 : 1) * toolBonus * woodBonus * dt;
-    st.res.stone += (J.stone || 0) * 1.5 * eff * toolBonus * stoneBonus * dt;
-    if (known('fishing')) st.res.meat += (J.water || 0) * 1.0 * eff * (known('netting') ? 2 : 1) * dt;
+    st.res.wood += (J.wood || 0) * RATES.wood * eff * (winter ? 0.8 : 1) * toolBonus * woodBonus * dt;
+    st.res.stone += (J.stone || 0) * RATES.stone * eff * toolBonus * stoneBonus * dt;
+    if (known('fishing')) st.res.meat += (J.water || 0) * RATES.fish * eff * (known('netting') ? 2 : 1) * dt;
 
     // соль: залежи на поверхности или выпаривание из воды
     if ((J.salt || 0) > 0) {
       const kn = knowledgeOf(s, st.owner);
-      const rate = kn.found.salt ? 0.6 : (layerExplored(kn, WATER_LAYER) ? 0.15 : 0);
+      const rate = kn.found.salt ? RATES.saltDeposit : (layerExplored(kn, WATER_LAYER) ? RATES.saltWater : 0);
       st.res.salt += (J.salt || 0) * rate * eff * dt;
     }
 
@@ -1099,13 +1106,13 @@
       const foodBonus = st.masterMode === 'bow' ? 1.5 : 1;
       const hideBonus = st.masterMode === 'spear' ? 1.8 : 1;
       if (armed > 0) {
-        st.res.meat += armed * 1.5 * foodBonus * eff * dt;
-        st.res.hide += armed * 0.6 * hideBonus * eff * dt;
+        st.res.meat += armed * RATES.huntMeat * foodBonus * eff * dt;
+        st.res.hide += armed * RATES.huntHide * hideBonus * eff * dt;
       }
       if (unarmed > 0) {
         // руками и палкой — слабо, но охота доступна сразу
-        st.res.meat += unarmed * 0.5 * eff * dt;
-        st.res.hide += unarmed * 0.2 * eff * dt;
+        st.res.meat += unarmed * RATES.huntMeat * 0.33 * eff * dt;
+        st.res.hide += unarmed * RATES.huntHide * 0.33 * eff * dt;
       }
     }
 
@@ -1439,17 +1446,17 @@
     const J = st.jobs;
     const kn = knowledgeOf(s, st.owner);
     const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / Math.max(1, st.pop));
-    const plantsRate = (J.food || 0) * 3 * eff * (winter ? 0.5 : 1) * toolBonus;
-    const meatRate = Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * 1.5 * eff * (st.masterMode === 'bow' ? 1.5 : 1)
-      + (J.food || 0) * 0.35 * eff
-      + (kn.done.fishing ? (J.water || 0) * 1.0 * eff * (kn.done.netting ? 2 : 1) : 0);
+    const plantsRate = (J.food || 0) * RATES.food * eff * (winter ? 0.5 : 1) * toolBonus;
+    const meatRate = Math.min(J.hunt || 0, Math.floor((st.res.weapons || 0) / 2)) * RATES.huntMeat * eff * (st.masterMode === 'bow' ? 1.5 : 1)
+      + (J.food || 0) * RATES.meatFromFood * eff
+      + (kn.done.fishing ? (J.water || 0) * RATES.fish * eff * (kn.done.netting ? 2 : 1) : 0);
     const foodUse = totalPop(st) * CFG.FOOD_PER_POP;
-    const waterPerWorker = (st.buildings.well || 0) > 0 ? 6 : 4;
+    const waterPerWorker = (st.buildings.well || 0) > 0 ? RATES.waterWell : RATES.water;
     const waterFromJobs = (J.water || 0) * waterPerWorker * eff;
     const waterFromWell = 0;
     const waterUse = totalPop(st) * CFG.WATER_PER_POP;
     const waterRate = waterFromJobs + waterFromWell - waterUse;
-    const saltRate = (J.salt || 0) * (kn.found.salt ? 0.6 : (layerExplored(kn, WATER_LAYER) ? 0.15 : 0)) * eff - totalPop(st) * 0.01;
+    const saltRate = (J.salt || 0) * (kn.found.salt ? RATES.saltDeposit : (layerExplored(kn, WATER_LAYER) ? RATES.saltWater : 0)) * eff - totalPop(st) * 0.01;
     const nextLayer = kn.explore.layer < LAYERS.length ? LAYERS[kn.explore.layer] : null;
     return {
       id: st.id,
@@ -1497,10 +1504,12 @@
       caps: {
         plants: resCap(st, 'plants'), meat: resCap(st, 'meat'),
         food: resCap(st, 'plants') + resCap(st, 'meat'),
-        water: resCap(st, 'water'),
+        water: resCap(st, 'water'), salt: resCap(st, 'salt'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
         ore: resCap(st, 'ore'), copper: resCap(st, 'copper'),
-        hide: resCap(st, 'hide'), clothes: resCap(st, 'clothes'), shoes: resCap(st, 'shoes'),
+        coins: resCap(st, 'coins'), fcoins: resCap(st, 'fcoins'),
+        hide: resCap(st, 'hide'), leather: resCap(st, 'leather'),
+        clothes: resCap(st, 'clothes'), shoes: resCap(st, 'shoes'),
         weapons: resCap(st, 'weapons'), tools: resCap(st, 'tools'),
         dishes: resCap(st, 'dishes'), scrap: resCap(st, 'scrap')
       }
@@ -1606,7 +1615,7 @@
   }
 
   const API = {
-    CFG, ERAS, SEASONS, RES, CAPS, JOBS, BUILDINGS, IDEAS, LAYERS,
+    CFG, ERAS, SEASONS, RES, CAPS, RATES, JOBS, BUILDINGS, IDEAS, LAYERS,
     create, tick, snapshot, settlementSnapshot, serialize, deserialize,
     settlements, settlement, capital, capitalOf,
     knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,
