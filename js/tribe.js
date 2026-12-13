@@ -54,7 +54,6 @@
     wood:    { name: 'Дерево',      icon: '🌲', unit: 'ед' },
     stone:   { name: 'Камень',      icon: '⛰', unit: 'ед' },
     salt:    { name: 'Соль',        icon: '🧂', unit: 'ед' },
-    hoe:     { name: 'Мотыга',      icon: '🪏', unit: 'шт' },
     hide:    { name: 'Шкура',      icon: '🟫', unit: 'ед' },
     leather: { name: 'Кожа',       icon: '🟤', unit: 'ед' },
     clothes: { name: 'Одежда',     icon: '🧵', unit: 'шт' },
@@ -72,7 +71,6 @@
   // Базовые лимиты склада. Склад повышает их в полтора раза за штуку.
   const CAPS = {
     plants: 80, meat: 60, water: 80, wood: 120, stone: 120, salt: 40, hide: 40, leather: 40,
-    hoe: 20,
     ore: 120, copper: 60, coins: 1000, fcoins: 1000, scrap: 20, clothes: 40, shoes: 30,
     weapons: 30, tools: 30, dishes: 30
   };
@@ -131,16 +129,9 @@
       desc: 'Кожевник даёт больше одежды из той же кожи.',
       reason: 'С охоты пошла кожа'
     },
-    hoe: {
-      key: 'hoe', name: 'Мотыга', icon: '🪏', era: 0,
-      tier: 1, type: 'work',
-      cost: { wood: 6, stone: 4 }, hours: 3,
-      desc: 'Мастер делает мотыги. Без мотыг земледелие невозможно.',
-      reason: 'Землю палкой не вскопаешь'
-    },
     farming: {
       key: 'farming', name: 'Земледелие', icon: '🌾', era: 0,
-      tier: 2, type: 'build', needs: 'hoe',
+      tier: 2, type: 'build', needs: 'stoneTools',
       cost: { wood: 10, stone: 5 }, hours: 5,
       desc: 'Открывает поле: земледельцы выращивают растительную еду. Примитивно, без окультуривания.',
       reason: 'Собирательство не прокормит большое племя'
@@ -356,7 +347,7 @@
 
   // ---------- создание ----------
   function baseRes() {
-    return { plants: 40, meat: 20, water: 40, wood: 30, stone: 20, salt: 0, hoe: 0, hide: 0, leather: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, coins: 0, fcoins: 0, scrap: 0, dishes: 0 };
+    return { plants: 40, meat: 20, water: 40, wood: 30, stone: 20, salt: 0, hide: 0, leather: 0, clothes: 8, shoes: 0, weapons: 0, tools: 0, ore: 0, copper: 0, coins: 0, fcoins: 0, scrap: 0, dishes: 0 };
   }
 
   function makeSettlement(id, name, owner, x, y, opts) {
@@ -376,6 +367,7 @@
       buildings: Object.assign({}, opts.buildings || {}),
       build: null,
       insulated: 0,
+      toolsIssued: 0,
       bought: { clothes: 0, shoes: 0 },
       marketT: 0,
       smelt: { mastery: 0 },
@@ -525,6 +517,7 @@
     const v = clamp(Math.round(value), 0, cap);
     st.jobs[key] = v;
     normalizeJobs(s, st);
+    syncTools(st);
     return st.jobs[key];
   }
 
@@ -563,6 +556,24 @@
     return Math.max(0, st.pop - assignedWorkers(st));
   }
 
+  // инструменты в руках рабочих: дерево, камень, земледелие
+  function toolsNeeded(st) {
+    return (st.jobs.wood || 0) + (st.jobs.stone || 0) + (st.jobs.farm || 0);
+  }
+
+  function syncTools(st) {
+    if (st.toolsIssued == null) st.toolsIssued = 0;
+    const need = toolsNeeded(st);
+    if (need > st.toolsIssued) {
+      const take = Math.min(need - st.toolsIssued, Math.floor(st.res.tools || 0));
+      st.res.tools -= take;
+      st.toolsIssued += take;
+    } else if (need < st.toolsIssued) {
+      st.res.tools += st.toolsIssued - need;
+      st.toolsIssued = need;
+    }
+  }
+
   // ---------- утепление жилищ (не волшебство: тратим дерево и кожу) ----------
   const INSULATE_COST = { wood: 4, hide: 2 };
 
@@ -596,6 +607,7 @@
     if (!st || !st.build) return 0;
     st.build.workers = clamp(Math.round(n), 0, freeWorkers(st));
     normalizeJobs(s, st);
+    syncTools(st);
     return st.build.workers;
   }
 
@@ -1050,6 +1062,7 @@
     for (const st of settlements(s)) {
       if (st.owner !== 0 || st.managed) aiGovern(s, st, dt);
       normalizeJobs(s, st);
+      syncTools(st);
       tickSettlement(s, st, dt, season);
     }
 
@@ -1100,21 +1113,19 @@
     const winter = season.key === 'winter';
     const known = key => knows(s, st.owner, key);
     const eff = effOf(st) * (known('cleanWater') ? 1.05 : 1) * (known('bronze') ? 1.05 : 1);
-    const workers = Math.max(1, st.pop);
-    const toolBonus = 1 + 0.25 * Math.min(1, (st.res.tools || 0) / workers);
-    const hasTools = (st.res.tools || 0) > 0;
+    const need = toolsNeeded(st);
+    const supply = need > 0 ? Math.min(1, st.toolsIssued / need) : 1;
+    const toolBonus = 1 + 0.25 * supply;
+    const hasTools = st.toolsIssued > 0;
     const J = st.jobs;
     const woodBonus = hasTools && st.masterMode === 'axe' ? 1.3 : 1;
     const stoneBonus = hasTools && st.masterMode === 'pick' ? 1.3 : 1;
     const waterPerWorker = (st.buildings.well || 0) > 0 ? RATES.waterWell : RATES.water;
 
     st.res.plants += (J.food || 0) * RATES.food * eff * (winter ? 0.5 : 1) * toolBonus * dt;
-    // земледелие: без мотыг — почти ничего, с мотыгами — стабильный урожай
+    // земледелие: урожай зависит от инструментов (мотыг) в руках
     if ((J.farm || 0) > 0 && (st.buildings.farm || 0) > 0) {
-      const hoes = Math.min(J.farm, Math.floor(st.res.hoe || 0));
-      const bare = Math.max(0, (J.farm || 0) - hoes);
-      st.res.plants += hoes * RATES.farm * eff * (winter ? 0 : 1) * dt;
-      st.res.plants += bare * 0.3 * eff * (winter ? 0 : 1) * dt;
+      st.res.plants += (J.farm || 0) * RATES.farm * eff * (0.3 + 0.7 * supply) * (winter ? 0 : 1) * dt;
     }
     // собирательство даёт и немного живности: яйца, мелкая дичь
     st.res.meat += (J.food || 0) * RATES.meatFromFood * eff * (winter ? 0.5 : 1) * dt;
@@ -1165,12 +1176,12 @@
 
     if ((J.master || 0) > 0) {
       const n = J.master;
-      if (st.masterMode === 'hoe' && known('hoe')) {
+      if (st.masterMode === 'hoe' && known('stoneTools')) {
         const wood = Math.min(st.res.wood, n * 0.4 * dt);
         const stone = Math.min(st.res.stone, n * 0.3 * dt);
         st.res.wood -= wood;
         st.res.stone -= stone;
-        addWhole(st, 'hoe', n * 0.5 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.7 * dt)));
+        addWhole(st, 'tools', n * 0.5 * dt * Math.min(1, (wood + stone) / Math.max(1e-6, n * 0.7 * dt)));
       } else if (st.masterMode === 'axe' || st.masterMode === 'pick' || st.masterMode === 'knife') {
         const wood = Math.min(st.res.wood, n * 0.5 * dt);
         const stone = Math.min(st.res.stone, n * 0.4 * dt);
@@ -1253,27 +1264,19 @@
       }
     }
 
-    // потребление: растительная и животная еда
+    // потребление: едим то, что есть; без обоих — голод
     const eaters = totalPop(st);
-    const need = eaters * CFG.FOOD_PER_POP * dt;
-    let takePlants = Math.min(st.res.plants, need * 0.6);
-    let left = need - takePlants;
-    let takeMeat = Math.min(st.res.meat, left);
-    left -= takeMeat;
-    if (left > 1e-9) {
-      const morePlants = Math.min(st.res.plants - takePlants, left);
-      takePlants += morePlants;
-      left -= morePlants;
-      const moreMeat = Math.min(st.res.meat - takeMeat, left);
-      takeMeat += moreMeat;
-      left -= moreMeat;
-    }
-    st.res.plants -= takePlants;
-    st.res.meat -= takeMeat;
+    let needFood = eaters * CFG.FOOD_PER_POP * dt;
+    const fromPlants = Math.min(st.res.plants, needFood);
+    st.res.plants -= fromPlants;
+    needFood -= fromPlants;
+    const fromMeat = Math.min(st.res.meat, needFood);
+    st.res.meat -= fromMeat;
+    needFood -= fromMeat;
     st.res.water -= eaters * CFG.WATER_PER_POP * dt;
     st.res.salt -= eaters * 0.01 * dt;
 
-    let hungry = left > 0.001;
+    let hungry = needFood > 0.001;
     if (st.res.water < 0) { st.res.water = 0; hungry = true; }
     if (st.res.salt < 0) st.res.salt = 0;
     if (hungry) st.hungry += dt; else st.hungry = Math.max(0, st.hungry - dt * 2);
@@ -1286,12 +1289,14 @@
       }
     }
 
-    // износ инструментов; бронзовые не ломаются
-    if ((st.res.tools || 0) > 0 && !known('bronze')) {
-      const used = Math.min(st.res.tools, (J.wood || 0) + (J.stone || 0) + (J.food || 0) + (J.hunt || 0));
-      if (rand(s) < used * 0.004 * dt) {
-        st.res.tools = Math.max(0, st.res.tools - 1);
-        logOwner(s, st, st.name + ': каменный инструмент сломался.', 'wear');
+    // поломка инструментов в руках; бронзовые не ломаются
+    if (st.toolsIssued > 0 && !known('bronze') && rand(s) < st.toolsIssued * 0.012 * dt) {
+      if ((st.res.tools || 0) >= 1) {
+        st.res.tools -= 1;
+        logOwner(s, st, st.name + ': инструмент сломался, взяли новый со склада.', 'wear');
+      } else {
+        st.toolsIssued = Math.max(0, st.toolsIssued - 1);
+        logOwner(s, st, st.name + ': инструмент сломался, работать нечем.', 'wear');
       }
     }
 
@@ -1522,6 +1527,8 @@
       waterPerWorker: waterPerWorker,
       waterUse: r1(waterUse),
       insulated: st.insulated || 0,
+      toolsIssued: st.toolsIssued || 0,
+      toolsNeed: toolsNeeded(st),
       dwellings: st.buildings.dwelling || 0,
       bought: st.bought || { clothes: 0, shoes: 0 },
       managed: !!st.managed,
@@ -1548,7 +1555,6 @@
         plants: resCap(st, 'plants'), meat: resCap(st, 'meat'),
         food: resCap(st, 'plants') + resCap(st, 'meat'),
         water: resCap(st, 'water'), salt: resCap(st, 'salt'),
-        hoe: resCap(st, 'hoe'),
         wood: resCap(st, 'wood'), stone: resCap(st, 'stone'),
         ore: resCap(st, 'ore'), copper: resCap(st, 'copper'),
         coins: resCap(st, 'coins'), fcoins: resCap(st, 'fcoins'),
@@ -1636,6 +1642,7 @@
       if (st.masterMode === 'bow' && !knows(s, 0, 'bowSpear')) st.masterMode = 'spear';
       st.children = st.children || [];
       st.insulated = Math.min(st.insulated || 0, st.buildings.dwelling || 0);
+      st.toolsIssued = st.toolsIssued || 0;
       st.housing = housingOf(st);
       st.hungry = st.hungry || 0;
       st.aiNext = st.aiNext || 0;
@@ -1669,6 +1676,7 @@
     setJob, jobCap, normalizeJobs, assignedWorkers, freeWorkers,
     canBuild, startBuild, setBuildWorkers, buildHours,
     canInsulate, insulate, INSULATE_COST,
+    toolsNeeded, syncTools,
     ideaVisible, ideaLocked, ideaKnown, availableIdeas, ideaState, canResearch, startResearch,
     tradeAllowed, trade, TRADE_PRICE, tradeOffers,
     totalPop, housingOf, seasonOf, timeLabel, effOf, resCap, storageCap,

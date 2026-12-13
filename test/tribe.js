@@ -399,19 +399,21 @@ eraSt.res.wood = 40;
 eraSt.res.stone = 40;
 assert.ok(T.canBuild(era, 1, 'mine').ok, 'с горным делом шахту можно строить');
 
-// 13j2. Земледелие: мотыга → поле → урожай
+// 13j2. Земледелие: каменные инструменты → поле → урожай
 const farm = T.create('farm-test');
 const farmSt = own(farm);
-assert.equal(T.ideaKnown(farm, 'farming', 0), false, 'без мотыги земледелие скрыто');
-T.myKnowledge(farm).done.hoe = true;
-assert.equal(T.ideaKnown(farm, 'farming', 0), true, 'с мотыгой земледелие видно');
+assert.equal(T.ideaKnown(farm, 'farming', 0), false, 'без каменных инструментов земледелие скрыто');
+T.myKnowledge(farm).done.stoneTools = true;
+assert.equal(T.ideaKnown(farm, 'farming', 0), true, 'с каменными инструментами земледелие видно');
 T.myKnowledge(farm).done.farming = true;
 assert.equal(T.jobCap(farm, own(farm), 'farm'), 0, 'без поля земледельцы не работают');
 farmSt.buildings.farm = 1;
-farmSt.res.hoe = 2;
+farmSt.res.tools = 4;
 for (const j of T.JOBS) farmSt.jobs[j.key] = 0;
 farmSt.jobs.farm = 2;
 T.normalizeJobs(farm, farmSt);
+T.syncTools(farmSt);
+assert.equal(farmSt.toolsIssued, 2, 'земледельцам выдали инструменты');
 farmSt.res.plants = 50;
 farmSt.res.meat = 50;
 T.tick(farm, 2);
@@ -419,16 +421,52 @@ assert.ok(farmSt.res.plants > 40, 'поле удерживает растите�
 
 const farmNo = T.create('farm-no-hoe');
 const fnSt = own(farmNo);
+T.myKnowledge(farmNo).done.farming = true;
 fnSt.buildings.farm = 1;
-fnSt.res.hoe = 0;
+fnSt.res.tools = 0;
 for (const j of T.JOBS) fnSt.jobs[j.key] = 0;
 fnSt.jobs.farm = 2;
 T.normalizeJobs(farmNo, fnSt);
+T.syncTools(fnSt);
 fnSt.res.plants = 50;
 fnSt.res.meat = 50;
 T.tick(farmNo, 2);
-assert.ok(fnSt.res.plants > 40, 'без мотыг поле тоже что-то даёт');
-assert.ok(farmSt.res.plants > fnSt.res.plants, 'с мотыгами урожай выше');
+assert.ok(farmSt.res.plants > fnSt.res.plants, 'с инструментами урожай выше');
+
+// 13j3. Инструменты: выдача рабочим и поломка
+const toolT = T.create('tools-test');
+const toolSt = own(toolT);
+toolSt.res.tools = 5;
+toolSt.jobs.wood = 0; toolSt.jobs.stone = 0;
+toolSt.res.plants = 80; toolSt.res.meat = 60;
+T.normalizeJobs(toolT, toolSt);
+T.setJob(toolT, 1, 'wood', 2);
+assert.equal(toolSt.toolsIssued, 2, 'на лесорубов выдали 2 инструмента');
+assert.equal(toolSt.res.tools, 3, 'инструменты списаны со склада');
+T.setJob(toolT, 1, 'wood', 0);
+assert.equal(toolSt.toolsIssued, 0, 'при снятии инструменты вернулись');
+assert.equal(toolSt.res.tools, 5, 'инструменты вернулись на склад');
+
+// 13j4. Еда: при дефиците одного вида жители переключаются на другой
+const foodT = T.create('food-switch');
+const foodSt = own(foodT);
+foodSt.res.plants = 0;
+foodSt.res.meat = 60;
+foodSt.res.water = 60;
+for (const j of T.JOBS) foodSt.jobs[j.key] = 0;
+foodSt.jobs.food = 2;
+T.normalizeJobs(foodT, foodSt);
+const popFood = foodSt.pop;
+T.tick(foodT, 6);
+assert.ok(foodSt.res.meat < 60, 'при нуле растений едят мясо');
+assert.equal(foodSt.pop, popFood, 'никто не умер, пока есть мясо');
+
+foodSt.res.plants = 60;
+foodSt.res.meat = 0;
+const popFood2 = foodSt.pop;
+T.tick(foodT, 6);
+assert.equal(foodSt.pop, popFood2, 'при нуле мяса едят растения');
+assert.ok(foodSt.res.plants < 60, 'растения расходуются');
 
 // 13k. Шахта даёт руду из недр, бронза ускоряет добычу
 const mineT = T.create('mine-test');
