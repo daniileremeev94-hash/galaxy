@@ -1197,6 +1197,7 @@ td.bad { color: var(--bad); }
   width: min(46vh, 420px);
   aspect-ratio: 1;
   border-radius: 50%;
+  overflow: hidden;
   background:
     radial-gradient(circle at 32% 26%, rgba(120, 220, 255, 0.30), transparent 46%),
     radial-gradient(circle at 64% 70%, rgba(70, 150, 115, 0.45), transparent 58%),
@@ -1216,6 +1217,16 @@ td.bad { color: var(--bad); }
   pointer-events: none;
 }
 .tr-planet-name { color: var(--muted); font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; }
+
+.tr-terr {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+.tr-markers { position: absolute; inset: 0; z-index: 1; }
 
 .tr-marker {
   position: absolute;

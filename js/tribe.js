@@ -276,6 +276,160 @@
     return whole;
   }
 
+  // ---------- местность и территории ----------
+  const MAP_N = 48;
+  const TERRAIN_COST = { field: 1, forest: 1.8, mountain: 5, water: 9 };
+
+  function hash2(seed, x, y) {
+    let h = seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function valueNoise(seed, x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const s = t => t * t * (3 - 2 * t);
+    const u = s(xf), v = s(yf);
+    const a = hash2(seed, xi, yi), b = hash2(seed, xi + 1, yi);
+    const c = hash2(seed, xi, yi + 1), d = hash2(seed, xi + 1, yi + 1);
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  }
+
+  function fbm(seed, x, y) {
+    let sum = 0, amp = 0.55, freq = 1;
+    for (let i = 0; i < 3; i++) {
+      sum += valueNoise(seed + i * 1013, x * freq, y * freq) * amp;
+      freq *= 2.1;
+      amp *= 0.5;
+    }
+    return sum;
+  }
+
+  function terrainOf(s) {
+    if (s._terrain) return s._terrain;
+    const n = MAP_N;
+    const grid = new Array(n * n);
+    const seed = hash(s.seed + ':terrain');
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const u = (x + 0.5) / n, v = (y + 0.5) / n;
+        const r = Math.hypot(u - 0.5, v - 0.5);
+        let h = fbm(seed, u * 4, v * 4);
+        h -= Math.max(0, r - 0.4) * 2.4;
+        let type = 'field';
+        if (h < 0.3) type = 'water';
+        else if (h > 0.66) type = 'mountain';
+        else if (h > 0.5) type = 'forest';
+        else type = 'field';
+        grid[y * n + x] = type;
+      }
+    }
+    // под поселениями — суша
+    for (const st of settlements(s)) {
+      const cx = Math.floor(st.x * n), cy = Math.floor(st.y * n);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= n || y >= n) continue;
+          if (grid[y * n + x] === 'water') grid[y * n + x] = 'field';
+        }
+      }
+    }
+    s._terrain = { n: n, grid: grid };
+    return s._terrain;
+  }
+
+  function cellOf(st, n) {
+    return {
+      x: Math.min(n - 1, Math.max(0, Math.floor(st.x * n))),
+      y: Math.min(n - 1, Math.max(0, Math.floor(st.y * n)))
+    };
+  }
+
+  // взвешенный Вороной: растекаемся от поселений по стоимости земли
+  function territoriesOf(s, force) {
+    if (s._territories && !force) return s._territories;
+    const terr = terrainOf(s);
+    const n = terr.n;
+    const total = n * n;
+    const owner = new Int16Array(total).fill(-1);
+    const dist = new Float64Array(total).fill(Infinity);
+    const heap = [];
+
+    const push = (i, d) => {
+      heap.push([d, i]);
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (heap[p][0] <= heap[k][0]) break;
+        const t = heap[p]; heap[p] = heap[k]; heap[k] = t;
+        k = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let k = 0;
+        for (;;) {
+          const l = k * 2 + 1, r = l + 1;
+          let m = k;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === k) break;
+          const t = heap[m]; heap[m] = heap[k]; heap[k] = t;
+          k = m;
+        }
+      }
+      return top;
+    };
+
+    for (const st of settlements(s)) {
+      const c = cellOf(st, n);
+      const i = c.y * n + c.x;
+      // сильное поселение перетягивает больше земли
+      const strength = totalPop(st) * 0.12 + (housingOf(st) >= 12 ? 2 : 0);
+      const start = -strength;
+      if (start < dist[i]) {
+        dist[i] = start;
+        owner[i] = st.owner;
+        push(i, start);
+      }
+    }
+
+    const steps = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    while (heap.length) {
+      const [d, i] = pop();
+      if (d > dist[i] + 1e-9) continue;
+      const x = i % n, y = (i / n) | 0;
+      for (const [dx, dy] of steps) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+        const j = ny * n + nx;
+        const t = terr.grid[j];
+        const cost = (TERRAIN_COST[t] || 1) + (hash2(hash(s.seed + ':warp'), nx, ny) - 0.5) * 0.25;
+        const nd = d + cost;
+        if (nd < dist[j] - 1e-9) {
+          dist[j] = nd;
+          owner[j] = owner[i];
+          push(j, nd);
+        }
+      }
+    }
+    s._territories = { n: n, owner: Array.from(owner) };
+    return s._territories;
+  }
+
+  function territoryOwnerAt(s, x, y) {
+    const t = territoriesOf(s);
+    const n = t.n;
+    const cx = Math.floor(x * n), cy = Math.floor(y * n);
+    if (cx < 0 || cy < 0 || cx >= n || cy >= n) return -1;
+    return t.owner[cy * n + cx];
+  }
+
   function hash(str) {
     let h = 2166136261;
     str = String(str);
@@ -1598,7 +1752,12 @@
     };
   }
 
-  function serialize(s) { return JSON.parse(JSON.stringify(s)); }
+  function serialize(s) {
+    const copy = JSON.parse(JSON.stringify(s));
+    delete copy._terrain;
+    delete copy._territories;
+    return copy;
+  }
 
   function deserialize(raw) {
     if (!raw || raw.v !== CFG.VERSION || !raw.planet || !raw.planet.settlements) return null;
@@ -1667,6 +1826,7 @@
 
   const API = {
     CFG, ERAS, SEASONS, RES, CAPS, RATES, JOBS, BUILDINGS, IDEAS, LAYERS,
+    MAP_N, TERRAIN_COST, terrainOf, territoriesOf, territoryOwnerAt,
     create, tick, snapshot, settlementSnapshot, serialize, deserialize,
     settlements, settlement, capital, capitalOf,
     knowledgeOf, myKnowledge, knows, layerExplored, ownersOf,

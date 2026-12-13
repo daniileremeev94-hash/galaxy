@@ -93,7 +93,7 @@
   }
 
   function renderPlanet() {
-    const box = $('trPlanet');
+    const box = $('trMarkers');
     if (!box) return;
     box.innerHTML = state.planet.settlements.map(st => {
       const sn = T.settlementSnapshot(state, st);
@@ -107,6 +107,109 @@
     }).join('');
     const name = $('trPlanetName');
     if (name) name.textContent = state.planet.name;
+    renderTerritories();
+  }
+
+  // ---------- территории ----------
+  const OWNER_COLORS = ['#56d8ff', '#ffb45a', '#7ddc7a', '#c58cff', '#ff8a8a', '#ffd85a'];
+
+  function ownerColor(o) {
+    return OWNER_COLORS[((o % OWNER_COLORS.length) + OWNER_COLORS.length) % OWNER_COLORS.length];
+  }
+
+  function buildContours(t, id) {
+    const n = t.n;
+    const owner = t.owner;
+    const inside = (x, y) => x >= 0 && y >= 0 && x < n && y < n && owner[y * n + x] === id;
+    const edges = [];
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        if (!inside(x, y)) continue;
+        if (!inside(x, y - 1)) edges.push([[x, y], [x + 1, y]]);
+        if (!inside(x, y + 1)) edges.push([[x, y + 1], [x + 1, y + 1]]);
+        if (!inside(x - 1, y)) edges.push([[x, y], [x, y + 1]]);
+        if (!inside(x + 1, y)) edges.push([[x + 1, y], [x + 1, y + 1]]);
+      }
+    }
+    if (!edges.length) return [];
+    const key = p => p[0] + ',' + p[1];
+    const map = new Map();
+    for (const e of edges) {
+      const a = key(e[0]), b = key(e[1]);
+      if (!map.has(a)) map.set(a, []);
+      if (!map.has(b)) map.set(b, []);
+      map.get(a).push(b);
+      map.get(b).push(a);
+    }
+    const used = new Set();
+    const loops = [];
+    for (const e of edges) {
+      const start = key(e[0]);
+      if (used.has(start)) continue;
+      const loop = [];
+      let cur = e[0];
+      let prev = null;
+      let guard = 0;
+      while (guard++ < 20000) {
+        loop.push(cur);
+        const ck = key(cur);
+        used.add(ck);
+        const nexts = (map.get(ck) || []).filter(k => k !== (prev && key(prev)));
+        if (!nexts.length) break;
+        const nk = nexts[0];
+        const [nx, ny] = nk.split(',').map(Number);
+        prev = cur;
+        cur = [nx, ny];
+        if (key(cur) === start) break;
+      }
+      if (loop.length > 2) loops.push(loop);
+    }
+    return loops;
+  }
+
+  function chaikin(points, iter) {
+    let pts = points;
+    for (let k = 0; k < iter; k++) {
+      const out = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const q = pts[(i + 1) % pts.length];
+        out.push([p[0] * 0.75 + q[0] * 0.25, p[1] * 0.75 + q[1] * 0.25]);
+        out.push([p[0] * 0.25 + q[0] * 0.75, p[1] * 0.25 + q[1] * 0.75]);
+      }
+      pts = out;
+    }
+    return pts;
+  }
+
+  function loopPath(loop, n, smooth) {
+    const pts = smooth ? chaikin(loop, 3) : loop;
+    const scale = 100 / n;
+    const off = scale / 2;
+    return pts.map((p, i) => {
+      const x = (p[0] * scale + off).toFixed(2);
+      const y = (p[1] * scale + off).toFixed(2);
+      return (i === 0 ? 'M' : 'L') + x + ' ' + y;
+    }).join('') + 'Z';
+  }
+
+  function renderTerritories() {
+    const svg = $('trTerrain');
+    if (!svg || !state) return;
+    const t = T.territoriesOf(state, true);
+    const owners = [];
+    for (const o of t.owner) if (o >= 0 && owners.indexOf(o) < 0) owners.push(o);
+    let html = '';
+    for (const o of owners) {
+      const color = ownerColor(o);
+      const loops = buildContours(t, o);
+      let d = '';
+      for (const loop of loops) d += loopPath(loop, t.n, true);
+      if (!d) continue;
+      html += '<path d="' + d + '" fill="' + color + '" fill-opacity="0.1" fill-rule="evenodd" ' +
+        'stroke="' + color + '" stroke-opacity="0.35" stroke-width="0.18"/>';
+    }
+    svg.innerHTML = html;
   }
 
   // ---------- левая панель: выбранное поселение ----------

@@ -20,8 +20,7 @@ function runUntil(s, cond, maxHours, label) {
 }
 
 // 1. Старт: планета и племена
-const s = T.create('test-tribe');
-assert.equal(T.settlements(s).length, 6, 'на планете игрок и 5 соседей');
+const s = T.create('test-tribe');assert.equal(T.settlements(s).length, 6, 'на планете игрок и 5 соседей');
 assert.equal(own(s).owner, 0, 'первое поселение игрока');
 assert.equal(own(s).pop, 12, 'стартовое население');
 assert.equal(T.housingOf(own(s)), 12, 'стартовое жильё');
@@ -524,6 +523,18 @@ cap30.pop = 60;
 cap30.children = [];
 assert.equal(T.housingOf(cap30), 60, '15 жилищ = 60 мест');
 assert.equal(T.canBuild(s, 1, 'dwelling').ok, false, 'сверх лимита планеты жилище не строят');
+
+// 16a. Территории: у каждого племени своя зона, границы детерминированы
+const terr = T.territoriesOf(s, true);
+const ownersSeen = [];
+for (const o of terr.owner) if (o >= 0 && ownersSeen.indexOf(o) < 0) ownersSeen.push(o);
+assert.equal(ownersSeen.length, 6, 'у шести племён есть территории');
+assert.equal(T.territoryOwnerAt(s, own(s).x, own(s).y), 0, 'центр своего поселения — наша земля');
+const terr2 = T.territoriesOf(s, true);
+assert.deepEqual(Array.from(terr2.owner), Array.from(terr.owner), 'границы не дрожат между пересчётами');
+const ser = T.serialize(s);
+assert.equal(ser._terrain, undefined, 'рельеф не раздувает сейв');
+assert.equal(ser._territories, undefined, 'территории не раздувают сейв');
 
 // 17. Лимиты ресурсов жёсткие (склад + посуда)
 const dishesBonus = Math.min(20, (own(s).res.dishes || 0));
